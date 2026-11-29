@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trim reel</title>
+  <link rel="stylesheet" href="editor.css">
+</head>
+<body>
+  <div class="stage">
+    <video id="v" playsinline preload="auto"></video>
+    <button id="shot" class="shot" title="Copy this frame (S)" aria-label="Screenshot">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+    </button>
+    <p id="status" class="status">Loading video…</p>
+  </div>
+
+  <div class="panel">
+    <div class="times">
+      <input id="inA" class="t" spellcheck="false" title="Start — click to type (e.g. 0:03.217 or 3.217)">
+      <span class="mute">→</span>
+      <input id="inB" class="t" spellcheck="false" title="End — click to type">
+      <span id="len" class="mute len">0.000s</span>
+      <div class="zoom">
+        <button id="zOut" title="Zoom out (−)">−</button>
+        <button id="zFit" title="Fit whole video (0)">1×</button>
+        <button id="zIn" title="Zoom in (+)">+</button>
+      </div>
+    </div>
+
+    <div id="ruler" class="ruler"></div>
+    <div id="track" class="track">
+      <canvas id="strip" class="strip"></canvas>
+      <div id="shadeL" class="shade"></div>
+      <div id="shadeR" class="shade"></div>
+      <div id="sel" class="sel"><div class="h l" data-k="a"></div><div class="h r" data-k="b"></div></div>
+      <div id="head" class="head"></div>
+    </div>
+    <div id="scroll" class="scroll"><div id="thumb"></div></div>
+
+    <div class="actions">
+      <button id="play" class="ghost" title="Play selection (Space)" aria-label="Play selection">
+        <svg id="icoPlay" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>
+        <svg id="icoPause" viewBox="0 0 24 24" fill="currentColor" hidden><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
+      </button>
+      <button id="mute" class="ghost" title="Mute (M)" aria-label="Mute">
+        <svg id="icoSound" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H3v6h3l5 4z" fill="currentColor"/><path d="M15.5 8.5a5 5 0 010 7M18.5 5.5a9 9 0 010 13"/></svg>
+        <svg id="icoMuted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H3v6h3l5 4z" fill="currentColor"/><path d="M16 9l6 6M22 9l-6 6"/></svg>
+      </button>
+      <select id="speed" class="chip" title="Speed — Auto slows short selections just enough to reach 2s">
+        <option value="auto">Auto</option>
+        <option value="1">1×</option>
+        <option value="0.9">0.9×</option>
+        <option value="0.8">0.8×</option>
+        <option value="0.75">0.75×</option>
+        <option value="0.6">0.6×</option>
+        <option value="0.5">0.5×</option>
+      </select>
+      <button id="guard" class="chip" title="Never export a clip shorter than 2 seconds">≥2s</button>
+      <button id="dl" class="primary">Download clip</button>
+    </div>
+    <p class="hint">Scroll/pinch on the bar to zoom · ← → 1 frame · Alt ← → 1 ms · I / O set start / end · M mute · S copy frame</p>
+  </div>
+
+  <script src="editor.js"></script>
+</body>
+</html>
