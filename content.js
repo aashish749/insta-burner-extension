@@ -146,6 +146,7 @@
       icache.set(code, ig(`/api/v1/media/${codeToPk(code)}/info/`).then((r) => {
         const m = r?.items?.[0];
         if (!m) return null;
+        minfo.set(code, m);
         if (state.byCode.has(code)) { ingestMedia(m); scoreAll(); }
         return m;
       }).catch((e) => { console.debug('[Outlier] info:', e.message); icache.delete(code); return null; }));
@@ -193,6 +194,72 @@
     } catch (e) {
       toast('Download failed: ' + e.message);
     } finally { downloading.delete(code); }
+  }
+
+  // ---------- 🎵 music extractor ----------
+  // Licensed songs: Instagram ships the clean full track (progressive_download_url) with every reel.
+  // Original sounds: the creator's audio track. Neither? Fall back to the audio-only stream of the
+  // reel's DASH manifest — no ffmpeg needed, it's already a separate .m4a on Instagram's CDN.
+  const NOTE = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
+  const minfo = new Map(); // code -> full media item from /info/
+
+  function musicOf(m) {
+    if (!m) return null;
+    const cm = m.clips_metadata || {};
+    const song = cm.music_info?.music_asset_info || m.music_metadata?.music_info?.music_asset_info;
+    if (song) return {
+      kind: 'song', title: song.title || 'Unknown song', artist: song.display_artist || '',
+      url: song.progressive_download_url || song.fast_start_progressive_download_url || null,
+      page: song.audio_cluster_id || song.id ? `https://www.instagram.com/reels/audio/${song.audio_cluster_id || song.id}/` : null,
+    };
+    const os = cm.original_sound_info;
+    if (os) return {
+      kind: 'original', title: os.original_audio_title || 'Original audio', artist: os.ig_artist?.username || m.user?.username || '',
+      url: os.progressive_download_url || null,
+      page: os.audio_asset_id ? `https://www.instagram.com/reels/audio/${os.audio_asset_id}/` : null,
+    };
+    return null;
+  }
+
+  // Best audio-only stream in the reel's DASH manifest.
+  function dashAudio(m) {
+    if (!m?.video_dash_manifest) return null;
+    try {
+      const doc = new DOMParser().parseFromString(m.video_dash_manifest, 'application/xml');
+      const isAudio = (r) => /audio/i.test([r.getAttribute('mimeType'), r.parentElement?.getAttribute('mimeType'),
+        r.parentElement?.getAttribute('contentType')].join(' '));
+      const reps = [...doc.getElementsByTagName('Representation')].filter(isAudio)
+        .sort((a, b) => (+b.getAttribute('bandwidth') || 0) - (+a.getAttribute('bandwidth') || 0));
+      return reps[0]?.getElementsByTagName('BaseURL')[0]?.textContent.trim() || null;
+    } catch { return null; }
+  }
+
+  const slug = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+
+  async function downloadMusic(code) {
+    if (!code || downloading.has('♪' + code)) return;
+    downloading.add('♪' + code);
+    toast('Finding the music…');
+    try {
+      const m = await mediaInfo(code);
+      if (!m) return toast('Couldn’t read this reel’s music — open the reel and try again');
+      const mu = musicOf(m), owner = slug(m.user?.username || state.user) || 'reel';
+      let url = mu?.url, name, label;
+      if (url) {
+        name = [slug(mu.artist), slug(mu.title)].filter(Boolean).join('-') || code;
+        label = mu.kind === 'song' ? `${mu.title}${mu.artist ? ' — ' + mu.artist : ''}` : 'original audio';
+      } else {
+        url = dashAudio(m);
+        name = `${owner}-${code}-reel-audio`;
+        label = 'reel audio';
+      }
+      if (!url) return toast('No separate audio for this reel — use Download for the full video');
+      const res = await chrome.runtime.sendMessage({ type: 'download', url, filename: `Outlier/music/${name}.m4a` });
+      toast(res?.ok ? `🎵 Saving ${label} → Downloads/Outlier/music` : 'Download failed: ' + (res?.error || 'unknown'));
+    } catch (e) {
+      toast('Download failed: ' + e.message);
+    } finally { downloading.delete('♪' + code); }
   }
 
   // Native-grid download buttons: styling for hover + click handling (capture phase, before Instagram's).
@@ -780,6 +847,10 @@
   .btn { font: inherit; font-weight: 600; font-size: 13px; color: #fff; background: #262626; border: 0; border-radius: 8px; padding: 9px 12px; cursor: pointer; text-align: center; text-decoration: none; }
   .btn:hover { background: #ff3b5c; }
   .pos { color: #a8a8a8; font-size: 12px; }
+  .music { background: #1c1c1c; border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+  .music span { color: #a8a8a8; font-size: 12px; }
+  .music b { font-size: 15px; word-break: break-word; }
+  .music .btns { margin-top: 4px; }
   .nav, .close { position: fixed; border: 0; background: rgba(255,255,255,.12); color: #fff; border-radius: 50%; cursor: pointer; display: grid; place-items: center; }
   .nav:hover, .close:hover { background: rgba(255,255,255,.25); }
   .nav { top: 50%; transform: translateY(-50%); width: 44px; height: 44px; font-size: 22px; }
@@ -824,13 +895,14 @@
               <input type="range" min="0" max="1" step="0.05" value="1" title="Volume">
               <button class="b" data-p="shot" title="Copy this frame (S)">${CAMERA}</button>
               <button class="b" data-p="trim" title="Trim in editor (T)">${SCISSORS}</button>
+              <button class="b" data-p="music" title="Download music (A)">${NOTE}</button>
               <button class="b" data-p="dl" title="Download (D)">${ICON.dl}</button>
             </div>
           </div>
         </div>
         <div class="side"></div>
         <button class="nav next" data-p="next" title="Next reel (→)">›</button>
-        <div class="hint">← → reels · space play/pause · , . step frame · J / L ∓5s · M mute · S screenshot · T trim · Esc close</div>
+        <div class="hint">← → reels · space play/pause · , . step frame · J / L ∓5s · M mute · S screenshot · T trim · A music · Esc close</div>
       </div>`;
     const bg = pq('.bg'), v = pq('video'), stage = pq('.stage'), vol = pq('input[type=range]');
     bg.addEventListener('click', (e) => {
@@ -888,6 +960,12 @@
     else if (p === 'shot') takeShot(v, code);
     else if (p === 'trim') { v.pause(); openEditor(code); }
     else if (p === 'dl') downloadReel(code);
+    else if (p === 'music') downloadMusic(code);
+    else if (p === 'music-copy') {
+      const mu = musicOf(minfo.get(code));
+      if (mu) navigator.clipboard.writeText(mu.artist ? `${mu.title} — ${mu.artist}` : mu.title)
+        .then(() => toast('Song name copied'), () => toast('Couldn’t copy'));
+    }
   }
 
   // The reels in the order you see them on screen, so ←/→ walks the grid.
@@ -937,6 +1015,7 @@
     else if (k === 's') pvAction('shot');
     else if (k === 't') pvAction('trim');
     else if (k === 'd') pvAction('dl');
+    else if (k === 'a') pvAction('music');
     else if (k === 'j') v.currentTime = Math.max(0, v.currentTime - 5);
     else if (k === 'l') v.currentTime = Math.min(v.duration || 0, v.currentTime + 5);
     else if (k === ',') { v.pause(); v.currentTime = Math.max(0, v.currentTime - frame); }
@@ -955,6 +1034,20 @@
     const eng = views && likes != null ? (((likes + (comments || 0)) / views) * 100).toFixed(1) + '%' : null;
     const posted = ts ? new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : null;
     const cap = it.caption || raw.caption;
+    const full = minfo.get(code), mu = musicOf(full);
+    const music = !full ? '<div class="music"><span>🎵 Loading music…</span></div>'
+      : mu ? `<div class="music">
+          <span>🎵 ${mu.kind === 'song' ? 'Song' : 'Original audio'}</span>
+          <b>${esc(mu.title)}</b>${mu.artist ? `<span>${esc(mu.artist)}</span>` : ''}
+          <div class="btns">
+            <button class="btn" data-p="music">Download music</button>
+            ${mu.page ? `<a class="btn" href="${esc(mu.page)}" target="_blank" rel="noopener">Audio page ↗</a>`
+              : '<button class="btn" data-p="music-copy">Copy name</button>'}
+          </div>
+          ${mu.page ? '<button class="btn" data-p="music-copy">Copy song name</button>' : ''}
+        </div>`
+      : `<div class="music"><span>🎵 No music tag on this reel</span>
+          <button class="btn" data-p="music">Extract reel audio</button></div>`;
     pq('.side').innerHTML = `
       ${it.views ? `<span class="x ${cls}">${xfmt(it.score)} outlier</span>` : ''}
       <div class="nums">
@@ -970,6 +1063,7 @@
         <button class="btn" data-p="shot">Screenshot</button>
         <button class="btn" data-p="trim">Trim / edit</button>
       </div>
+      ${music}
       <p class="pos">${pv.i + 1} of ${pv.list.length}</p>
       ${cap ? `<p class="cap">${esc(cap)}</p>` : ''}`;
   }
@@ -1049,6 +1143,7 @@
     const code = feedCode();
     const v = code && mainVideo();
     placeShot(v);
+    placeMusic(v, code);
     if (!v) { if (clipBtn) clipBtn.style.display = 'none'; return; }
     if (!clipBtn) {
       clipBtn = document.createElement('button');
@@ -1067,6 +1162,32 @@
     clipBtn.style.display = 'grid';
     clipBtn.style.top = Math.max(8, r.top + 12) + 'px';
     clipBtn.style.left = Math.max(8, r.left + 12) + 'px';
+  }
+
+  let musicBtn = null;
+  function placeMusic(v, code) {
+    if (!v) { if (musicBtn) musicBtn.style.display = 'none'; return; }
+    if (!musicBtn) {
+      musicBtn = document.createElement('button');
+      musicBtn.id = 'outlier-music';
+      musicBtn.title = 'Download the music';
+      musicBtn.innerHTML = NOTE;
+      musicBtn.style.cssText = 'position:fixed;z-index:2147483646;width:36px;height:36px;border-radius:50%;border:0;padding:0;' +
+        'background:rgba(0,0,0,.55);color:#fff;display:grid;place-items:center;cursor:pointer;backdrop-filter:blur(6px);transition:background .12s';
+      musicBtn.onmouseenter = () => { musicBtn.style.background = '#ff3b5c'; };
+      musicBtn.onmouseleave = () => { musicBtn.style.background = 'rgba(0,0,0,.55)'; };
+      musicBtn.onclick = async (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const mv = mainVideo();
+        downloadMusic((await codeOfVideo(mv)) || onScreenCode(mv) || musicBtn.dataset.code);
+      };
+      document.documentElement.appendChild(musicBtn);
+    }
+    const r = v.getBoundingClientRect();
+    musicBtn.dataset.code = code;
+    musicBtn.style.display = 'grid';
+    musicBtn.style.top = Math.max(52, r.top + 56) + 'px';
+    musicBtn.style.left = Math.max(8, r.left + 12) + 'px';
   }
 
   let opening = false;
@@ -1182,6 +1303,7 @@
     host?.remove();
     clipBtn?.remove();
     shotBtn?.remove();
+    musicBtn?.remove();
     stopHover(); closePreview(); pvHost?.remove();
     ['pointerdown', 'keydown'].forEach((t) => document.removeEventListener(t, markInput, true));
     document.removeEventListener('volumechange', onVolume, true);
