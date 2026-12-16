@@ -262,6 +262,23 @@
     } finally { downloading.delete('♪' + code); }
   }
 
+  // ---------- 🔖 Add to Burner: saves the reel into the Inspiration folder of the notes ----------
+  const SAVE = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-6-5-6 5z"/></svg>';
+  async function addToBurner(code) {
+    if (!code) return toast('Couldn’t tell which reel this is — try reloading the page');
+    if (downloading.has('+' + code)) return;
+    downloading.add('+' + code);
+    toast('Adding to Burner…');
+    try {
+      const [url, m] = await Promise.all([videoUrl(code), mediaInfo(code)]);
+      if (!url) return toast('Couldn’t get this video — open the reel and try again');
+      const res = await chrome.runtime.sendMessage({ type: 'burner-save', code, url, user: m?.user?.username || state.user, caption: m?.caption?.text || '' });
+      toast(!res?.ok ? 'Couldn’t save: ' + (res?.error || 'unknown') : res.already ? 'Already in Burner' : `Saved to ${res.folder} ✓`);
+    } catch (e) {
+      toast('Couldn’t save: ' + e.message);
+    } finally { downloading.delete('+' + code); }
+  }
+
   // Native-grid download buttons: styling for hover + click handling (capture phase, before Instagram's).
   if (!document.getElementById('outlier-style')) {
     const st = document.createElement('style');
@@ -960,6 +977,7 @@
     else if (p === 'shot') takeShot(v, code);
     else if (p === 'trim') { v.pause(); openEditor(code); }
     else if (p === 'dl') downloadReel(code);
+    else if (p === 'save') addToBurner(code);
     else if (p === 'music') downloadMusic(code);
     else if (p === 'music-copy') {
       const mu = musicOf(minfo.get(code));
@@ -1062,6 +1080,7 @@
         <button class="btn" data-p="dl">Download</button>
         <button class="btn" data-p="shot">Screenshot</button>
         <button class="btn" data-p="trim">Trim / edit</button>
+        <button class="btn" data-p="save" style="grid-column:1/-1">Add to Burner</button>
       </div>
       ${music}
       <p class="pos">${pv.i + 1} of ${pv.list.length}</p>
@@ -1144,6 +1163,7 @@
     const v = code && mainVideo();
     placeShot(v);
     placeMusic(v, code);
+    placeSave(v, code);
     if (!v) { if (clipBtn) clipBtn.style.display = 'none'; return; }
     if (!clipBtn) {
       clipBtn = document.createElement('button');
@@ -1188,6 +1208,33 @@
     musicBtn.style.display = 'grid';
     musicBtn.style.top = Math.max(52, r.top + 56) + 'px';
     musicBtn.style.left = Math.max(8, r.left + 12) + 'px';
+  }
+
+  let saveBtn = null;
+  function placeSave(v, code) {
+    if (!v) { if (saveBtn) saveBtn.style.display = 'none'; return; }
+    if (!saveBtn) {
+      saveBtn = document.createElement('button');
+      saveBtn.id = 'outlier-save';
+      saveBtn.ariaLabel = 'Add to Burner';
+      saveBtn.innerHTML = SAVE + '<span style="display:none">Add to Burner</span>'; // the label shows on hover
+      saveBtn.style.cssText = 'position:fixed;z-index:2147483646;height:36px;min-width:36px;border-radius:18px;border:0;padding:0 9px;gap:6px;' +
+        'background:rgba(0,0,0,.55);color:#fff;font:600 13px -apple-system,system-ui,sans-serif;align-items:center;cursor:pointer;backdrop-filter:blur(6px);transition:background .12s';
+      const hover = (on) => { saveBtn.style.background = on ? '#ff3b5c' : 'rgba(0,0,0,.55)'; saveBtn.lastChild.style.display = on ? '' : 'none'; };
+      saveBtn.onmouseenter = () => hover(true);
+      saveBtn.onmouseleave = () => hover(false);
+      saveBtn.onclick = async (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const mv = mainVideo();
+        addToBurner((await codeOfVideo(mv)) || onScreenCode(mv) || saveBtn.dataset.code);
+      };
+      document.documentElement.appendChild(saveBtn);
+    }
+    const r = v.getBoundingClientRect();
+    saveBtn.dataset.code = code;
+    saveBtn.style.display = 'flex';
+    saveBtn.style.top = Math.max(96, r.top + 100) + 'px';
+    saveBtn.style.left = Math.max(8, r.left + 12) + 'px';
   }
 
   let opening = false;
@@ -1298,12 +1345,60 @@
     render();
   }
 
+  // ---------- keyword search (mobile-style) ----------
+  // Desktop search only lists accounts. Enter (or the pill under the box) opens Instagram's own
+  // keyword page instead: a grid of posts + reels for the words, like search on the phone.
+  const isSearchBox = (el) => el?.tagName === 'INPUT' && !el.closest('.outlier-ext') &&
+    (el.getAttribute('aria-label') === 'Search input' || /^(search|suche|rechercher|cerca|buscar|pesquisar)/i.test(el.placeholder || ''));
+  const keywordUrl = (q) => '/explore/search/keyword/?q=' + encodeURIComponent(q);
+  let kwPill = null, kwInput = null;
+  function placeKwPill() {
+    const q = kwInput?.value.trim();
+    if (!q || !kwInput.isConnected || document.activeElement !== kwInput) { if (kwPill) kwPill.hidden = true; return; }
+    if (!kwPill) {
+      kwPill = document.createElement('button');
+      kwPill.dataset.outlierKw = '1';
+      kwPill.style.cssText = 'position:fixed;z-index:2147483646;padding:7px 14px;border:0;border-radius:999px;' +
+        'background:#0095f6;color:#fff;font:600 13px -apple-system,system-ui,sans-serif;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25)';
+      kwPill.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus in the box
+      kwPill.addEventListener('click', () => { const v = kwInput?.value.trim(); if (v) location.assign(keywordUrl(v)); });
+      document.body.appendChild(kwPill);
+    }
+    const r = kwInput.getBoundingClientRect();
+    kwPill.textContent = '🔎 Posts & reels  ⏎';
+    kwPill.title = `Show posts + reels for “${q}” (like search on the phone)`;
+    kwPill.hidden = false;
+    // Inside the box on the right, just left of Instagram's clear (x) button.
+    kwPill.style.top = r.top + (r.height - kwPill.offsetHeight) / 2 + 'px';
+    kwPill.style.left = r.right - kwPill.offsetWidth - 44 + 'px';
+  }
+  function onKwKey(e) {
+    if (!isSearchBox(e.target)) return;
+    kwInput = e.target;
+    if (e.key === 'Enter' && !e.isComposing && kwInput.value.trim()) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      location.assign(keywordUrl(kwInput.value.trim()));
+    }
+  }
+  function onKwInput(e) { if (isSearchBox(e.target)) { kwInput = e.target; placeKwPill(); } }
+  function onKwBlur() { setTimeout(placeKwPill, 150); }
+  document.addEventListener('keydown', onKwKey, true);
+  document.addEventListener('input', onKwInput, true);
+  document.addEventListener('focusin', onKwInput, true);
+  document.addEventListener('focusout', onKwBlur, true);
+
   function teardown() {
+    document.removeEventListener('keydown', onKwKey, true);
+    document.removeEventListener('input', onKwInput, true);
+    document.removeEventListener('focusin', onKwInput, true);
+    document.removeEventListener('focusout', onKwBlur, true);
+    kwPill?.remove();
     clearInterval(tick);
     host?.remove();
     clipBtn?.remove();
     shotBtn?.remove();
     musicBtn?.remove();
+    saveBtn?.remove();
     stopHover(); closePreview(); pvHost?.remove();
     ['pointerdown', 'keydown'].forEach((t) => document.removeEventListener(t, markInput, true));
     document.removeEventListener('volumechange', onVolume, true);
@@ -1315,13 +1410,6 @@
     ['click', 'mousedown', 'pointerdown', 'mouseup', 'pointerup'].forEach((t) => document.removeEventListener(t, swallow, true));
     document.querySelectorAll('[data-outlier-hidden]').forEach((el) => { el.style.display = ''; delete el.dataset.outlierHidden; });
   }
-
-  chrome.runtime.onMessage.addListener((msg) => {
-    if (msg?.type !== 'focus' || !alive()) return;
-    if (!state.user) return toast('Open a creator’s profile → Reels tab');
-    ensureMounted();
-    host?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  });
 
   try {
     chrome.storage.local.get(['sort', 'filter', 'period'], (s) => {

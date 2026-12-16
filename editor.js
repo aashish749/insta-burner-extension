@@ -44,6 +44,8 @@ function fixSel() {
   if (b - a < m) { b = Math.min(dur, a + m); a = Math.max(0, b - m); }
 }
 
+beforePanelSwitch = () => !exporting; // don't leave for notes in the middle of an export
+
 let loadId = 0;
 async function init(src, name) {
   const id = ++loadId;
@@ -483,10 +485,23 @@ applySettings();
 // Start: popup mode passes the video in the URL; side panel mode gets it via session storage.
 trackFps();
 requestAnimationFrame(loop);
+// A clip is either a reel URL (✂ on Instagram) or a video saved in notes ("Open in editor" → { blob: image id }).
+let savedUrl = null;
+async function initClip(clip) {
+  if (!clip?.blob) return init(clip?.url, clip?.name);
+  try {
+    const db = await openDb();
+    const rec = await wait(db.transaction('images').objectStore('images').get(clip.blob)).finally(() => db.close());
+    if (!rec) { status.textContent = 'This saved video is missing.'; return; }
+    if (savedUrl) URL.revokeObjectURL(savedUrl);
+    savedUrl = URL.createObjectURL(rec.blob);
+    return init(savedUrl, clip.name);
+  } catch (e) { status.textContent = `Couldn’t load the saved video (${e.message}).`; }
+}
 if (params.get('url')) init(params.get('url'), params.get('name'));
 else {
-  chrome.storage.session.get('clip').then(({ clip }) => init(clip?.url, clip?.name)).catch(() => init());
+  chrome.storage.session.get('clip').then(({ clip }) => initClip(clip)).catch(() => init());
   chrome.storage.onChanged.addListener((ch, area) => {
-    if (area === 'session' && ch.clip?.newValue) init(ch.clip.newValue.url, ch.clip.newValue.name);
+    if (area === 'session' && ch.clip?.newValue) initClip(ch.clip.newValue);
   });
 }

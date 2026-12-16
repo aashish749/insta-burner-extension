@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Notes</title>
+  <link rel="stylesheet" href="notes.css">
+</head>
+<body>
+  <header>
+    <button id="toggle" class="icon" title="Folders & notes" aria-label="Folders and notes" aria-expanded="false" aria-controls="drawer">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9.5 4v16"/></svg>
+    </button>
+    <h1><img src="icons/128.png" alt="">Notes</h1>
+    <select id="where" title="Move to folder" aria-label="Folder"></select>
+    <button id="add" class="icon" title="New note" aria-label="New note">+</button>
+  </header>
+
+  <div id="shade"></div>
+  <nav id="drawer" aria-label="Folders and notes" inert>
+    <input id="search" type="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off" spellcheck="false">
+    <button id="addFolder">+ New folder</button>
+    <div id="list"></div>
+  </nav>
+
+  <main>
+    <input id="title" placeholder="Untitled" aria-label="Note title" autocomplete="off">
+    <div id="ed" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Note"></div>
+    <div id="tail"></div>
+  </main>
+
+  <div id="menu" role="listbox" hidden></div>
+  <div id="zoom" hidden><img alt=""></div>
+  <p id="toast" role="status" hidden></p>
+  <input id="file" type="file" accept="image/*" hidden>
+  <script src="panel.js"></script>
+  <script src="db.js"></script>
+  <script src="notes.js"></script>
+</body>
+</html>

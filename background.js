@@ -1,3 +1,5 @@
+importScripts('db.js');
+
 const IG = 'https://www.instagram.com/';
 
 async function inject(tabId) {
@@ -11,19 +13,16 @@ chrome.runtime.onInstalled.addListener(async () => {
   for (const t of tabs) if (t.id) inject(t.id);
 });
 
-// Toolbar icon: jump to the bar (or tell the user to open a profile).
-chrome.action.onClicked.addListener(async (tab) => {
-  if (!tab.id) return;
-  if (!tab.url || !tab.url.startsWith(IG)) {
-    chrome.tabs.create({ url: IG });
-    return;
-  }
-  try {
-    await chrome.tabs.sendMessage(tab.id, { type: 'focus' });
-  } catch {
-    await inject(tab.id);
-    chrome.tabs.sendMessage(tab.id, { type: 'focus' }).catch(() => {});
-  }
+// The side panel is shared by notes and the trim editor; panel.js in both pages follows this.
+const showInPanel = (windowId, page, toggle) => chrome.storage.session.set({ ['panel:' + windowId]: { page, toggle, at: Date.now() } });
+
+// Toolbar icon: opens notes in the side panel, or closes them if they're showing (panel.js does that).
+// Falls back to a small window if the side panel isn't available.
+chrome.action.onClicked.addListener((tab) => {
+  showInPanel(tab.windowId, 'notes.html', true);
+  // Must be called synchronously, while Chrome still counts the user's click.
+  chrome.sidePanel.open({ windowId: tab.windowId })
+    .catch(() => chrome.windows.create({ url: 'notes.html', type: 'popup', width: 460, height: 900 }));
 });
 
 // Save a reel video (URL found by content.js) into Downloads/Outlier/.
@@ -41,6 +40,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg?.type === 'editor-open') {
     // Must be called synchronously, while Chrome still counts the user's click.
     const tabId = sender.tab?.id;
+    if (sender.tab) showInPanel(sender.tab.windowId, 'editor.html');
     try {
       chrome.sidePanel.open({ tabId })
         .then(() => { sidePanelFailed = false; reply({ ok: true }); })
@@ -58,4 +58,35 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     }).then(() => reply({ ok: true })).catch((e) => reply({ ok: false, error: e.message }));
     return true;
   }
+});
+
+// "Add to Burner": keeps the reel's video, with a link back, as a note in the Inspiration folder.
+async function saveReel({ code, url, user, caption }) {
+  const db = await openDb();
+  try {
+    const id = 'reel-' + code; // one note per reel
+    if (await wait(db.transaction('notes').objectStore('notes').get(id))) return { ok: true, already: true };
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('video HTTP ' + res.status);
+    const blob = await res.blob(), video = crypto.randomUUID(), now = Date.now();
+    const folders = await wait(db.transaction('folders').objectStore('folders').getAll());
+    const folder = folders.find((f) => f.id === INSPIRATION.id) || folders.find((f) => sameName(f, INSPIRATION));
+    const tx = db.transaction(['notes', 'images', 'folders'], 'readwrite');
+    if (!folder) tx.objectStore('folders').put(INSPIRATION);
+    tx.objectStore('images').put({ id: video, blob, at: now });
+    tx.objectStore('notes').put({
+      id, folder: (folder || INSPIRATION).id, updated: now,
+      title: [user && '@' + user, (caption || '').trim().split('\n')[0].slice(0, 60)].filter(Boolean).join(' · ') || 'Reel',
+      lines: [{ t: 'reel', x: '', in: 0, imgs: [video], url: `${IG}reel/${code}/` }, { t: 'text', x: '', in: 0 }],
+    });
+    await new Promise((ok, bad) => { tx.oncomplete = ok; tx.onerror = tx.onabort = () => bad(tx.error); });
+    const bus = new BroadcastChannel('outlier-notes');
+    bus.postMessage({ id }); bus.close();
+    return { ok: true, folder: (folder || INSPIRATION).name };
+  } finally { db.close(); }
+}
+chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+  if (msg?.type !== 'burner-save') return;
+  saveReel(msg).then(reply, (e) => reply({ ok: false, error: e?.message || 'storage error' }));
+  return true;
 });

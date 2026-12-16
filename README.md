@@ -8,7 +8,7 @@ Find outlier reels on any Instagram profile: median, average, outlier score, sor
 2. Open `chrome://extensions` in Chrome.
 3. Turn on **Developer mode** (top right).
 4. Click **Load unpacked** and pick the unzipped folder.
-5. Open any Instagram profile and click the extension icon.
+5. Open any Instagram profile. The analytics bar shows up on its own.
 
 ## Music extractor 🎵
 
@@ -16,3 +16,18 @@ Find outlier reels on any Instagram profile: median, average, outlier score, sor
 - **In the reel preview:** the side panel shows the song name + artist, with *Download music*, *Audio page ↗* and *Copy song name*. Hotkey **A**.
 - Licensed songs download as the clean full track; original sounds as the creator's audio; reels with no music tag fall back to the reel's own audio track.
 - Files go to `Downloads/Outlier/music/<artist>-<song>.m4a`.
+
+## Mobile-style search 🔎
+
+- Type in Instagram's search box and press **Enter** (or click the blue *Posts & reels* pill in the box): opens the grid of posts + reels for those words, like search on the phone, instead of only accounts.
+
+## Notes 📝
+
+- Click the extension icon to open your notes in the sidebar. (✂ on a reel opens the trim editor there instead.)
+- Hover the button at the top left to open the sidebar with your folders and notes. It closes when you move away. Drag a note onto a folder to move it, or use the picker in the header. Deleting a folder keeps its notes.
+- **Add to Burner:** the bookmark button on a reel (under 🎵) saves its video and link into the *Inspiration* folder.
+- Saved reels show *Open on Instagram ↗*, *Copy link* and *Open in editor ✂* (opens the saved video in the trim editor).
+- The sidebar has a search bar: finds notes by title, text or reel link. Esc clears it.
+- Type `/` for blocks: text, headings 1–3, to-do, bulleted and numbered lists, callout, accordion, image, gallery, divider.
+- Images can also be pasted or dropped in.
+- Notes save automatically, on this computer only. Removing the extension deletes them.
