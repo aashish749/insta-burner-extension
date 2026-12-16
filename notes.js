@@ -102,9 +102,12 @@ const getFolders = async () => (await wait(store('folders').getAll())).sort((p, 
 const getNotes = async () => (await wait(store('notes').getAll())).sort((p, q) => q.updated - p.updated);
 
 // Opens when the mouse rests on the header button, closes once it leaves the button and the sidebar.
+// A click pins it instead: it stays open, pushes the note to the right and can be resized by dragging its edge.
 const drawerOpen = () => document.body.classList.contains('drawer');
+const pinned = () => document.body.classList.contains('pinned');
 let wantDrawer = false, overDrawer = false, draggingNote = false, hoverT = 0;
 async function setDrawer(on) {
+  if (!on && pinned()) return; // a pinned sidebar only closes by clicking the button again
   wantDrawer = on;
   clearTimeout(hoverT);
   if (on && !drawerOpen()) { closeMenu(); await save(); await drawList(); }
@@ -112,6 +115,13 @@ async function setDrawer(on) {
   document.body.classList.toggle('drawer', on);
   $('drawer').inert = !on;
   $('toggle').ariaExpanded = String(on);
+}
+function setPinned(on) {
+  document.body.classList.toggle('pinned', on);
+  localStorage.drawerPinned = on ? '1' : '';
+  $('toggle').title = on ? 'Unpin sidebar' : 'Folders & notes (click to pin)';
+  $('toggle').ariaPressed = String(on);
+  setDrawer(on);
 }
 function closeSoon() { // the short wait lets the mouse cross from the button to the sidebar
   clearTimeout(hoverT);
@@ -125,7 +135,23 @@ for (const el of [$('toggle'), $('drawer')]) {
   };
   el.onmouseleave = () => { overDrawer = false; closeSoon(); };
 }
-$('toggle').onclick = (e) => setDrawer(e.detail ? true : !drawerOpen()); // a mouse click must not undo the hover; the keyboard toggles
+$('toggle').onclick = () => setPinned(!pinned());
+// pinned width: drag the sidebar's right edge, remembered for next time
+const setWidth = (w) => { w = Math.round(Math.max(180, Math.min(w, innerWidth - 240))); document.body.style.setProperty('--dw', w + 'px'); return w; };
+if (+localStorage.drawerWidth) setWidth(+localStorage.drawerWidth);
+$('grip').onpointerdown = (e) => {
+  e.preventDefault();
+  $('grip').setPointerCapture(e.pointerId);
+  document.body.classList.add('resizing');
+  $('grip').onpointermove = (m) => setWidth(m.clientX);
+  $('grip').onpointerup = $('grip').onpointercancel = (u) => {
+    $('grip').onpointermove = $('grip').onpointerup = $('grip').onpointercancel = null;
+    document.body.classList.remove('resizing');
+    localStorage.drawerWidth = setWidth(u.clientX);
+  };
+};
+$('grip').ondblclick = () => { localStorage.drawerWidth = ''; document.body.style.removeProperty('--dw'); };
+addEventListener('resize', () => { if (+localStorage.drawerWidth) setWidth(+localStorage.drawerWidth); });
 $('shade').onclick = () => setDrawer(false);
 list.addEventListener('dragstart', () => { draggingNote = true; });
 for (const t of ['drop', 'dragend']) document.addEventListener(t, () => { if (draggingNote) { draggingNote = false; overDrawer = $('drawer').matches(':hover'); closeSoon(); } }, true);
@@ -289,7 +315,7 @@ async function openNote(id) {
     if (!n) return drawList();
     load(n); scrollTo(0, 0);
   }
-  if (overDrawer) drawList(); else setDrawer(false); // with the mouse, it closes when you move away
+  if (overDrawer || pinned()) drawList(); else setDrawer(false); // with the mouse, it closes when you move away
 }
 async function newNote(folder) {
   if (!(await leave())) return;
@@ -810,6 +836,7 @@ addEventListener('scroll', closeMenu);
     db = await openDb();
     const last = localStorage.lastNote && (await wait(store('notes').get(localStorage.lastNote)));
     if (last) load(last); else await openLatest();
+    if (localStorage.drawerPinned) setPinned(true); // stays pinned after a reload
     cleanImages().catch(() => {});
   } catch (e) { toast('Couldn’t open notes: ' + (e?.message || 'storage error')); }
 })();

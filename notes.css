@@ -19,6 +19,14 @@ main { min-height: calc(100% - 52px); display: flex; flex-direction: column; pad
 #drawer { position: fixed; top: 52px; bottom: 0; left: 0; z-index: 3; width: 50%; min-width: 210px; max-width: 320px; padding: 8px 6px; overflow-y: auto; background: var(--panel); border-right: 1px solid #34343a; transform: translateX(-100%); visibility: hidden; transition: transform .15s ease-out, visibility .15s; }
 .drawer #shade { opacity: 1; pointer-events: auto; }
 .drawer #drawer { transform: none; visibility: visible; box-shadow: 8px 0 28px rgba(0,0,0,.5); }
+/* pinned (clicked): docked, pushes the note right, resizable from its right edge */
+.pinned #shade { display: none; }
+.pinned #drawer { width: var(--dw, 260px); min-width: 0; max-width: none; box-shadow: none; transition: none; }
+.pinned main { margin-left: var(--dw, 260px); }
+#grip { display: none; position: absolute; top: 0; right: -3px; bottom: 0; width: 7px; cursor: col-resize; }
+.pinned #grip { display: block; position: fixed; left: calc(var(--dw, 260px) - 4px); right: auto; top: 52px; }
+#grip:hover, .resizing #grip { background: var(--accent); opacity: .6; }
+.resizing { cursor: col-resize; user-select: none; }
 #search { display: block; width: 100%; margin-bottom: 6px; padding: 6px 8px; font: inherit; font-size: 13px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; outline: 0; }
 #search:focus { border-color: var(--accent); }
 #addFolder { width: 100%; padding: 6px 8px; margin-bottom: 4px; border-radius: 6px; text-align: left; font-size: 13px; color: var(--mute); }
