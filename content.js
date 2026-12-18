@@ -16,10 +16,10 @@
 
   const fresh = (user) => ({
     user, profileId: null, items: [], byCode: new Map(),
-    apiOk: false, apiCursor: null, apiMore: false, apiTried: false,
+    apiOk: false, apiCursor: null, apiMore: false, apiTried: false, apiStalled: false,
     scanning: false, domEnd: false, autoScanned: false, cols: 3, ratio: 3 / 4,
   });
-  const state = { ...fresh(null), sort: 'default', filter: 0, period: 0 };
+  const state = { ...fresh(null), sort: 'default', filter: 0, period: 0, native: false };
   // Data captured passively from Instagram's own responses (inject.js), kept across navigation.
   const known = new Map();    // username -> numeric id
   const captured = new Map(); // username or id -> Map(code -> raw media)
@@ -438,14 +438,28 @@
   // first 12. A short pause between requests avoids Instagram rate limits.
   const MAX_REELS = 600;
   const PAGE_DELAY_MS = 900;
+  // A failed request is retried with growing pauses (Instagram often rate-limits for a few seconds)
+  // before we give up. If we do give up with reels still missing, state.apiStalled makes the page
+  // fall back to Instagram's own grid, so scrolling still shows every reel.
+  const RETRY_MS = [2000, 5000, 10000, 20000];
+  async function pageWithRetry(user) {
+    for (let i = 0; i <= RETRY_MS.length; i++) {
+      if (state.user !== user || !alive()) return false;
+      if (await apiPage()) return true;
+      if (i < RETRY_MS.length) await sleep(RETRY_MS[i]);
+    }
+    return false;
+  }
   async function loadAllPages(user) {
-    if (!(await apiPage())) return render();
+    state.apiStalled = false;
+    if (!(await pageWithRetry(user))) { if (state.user === user) state.apiStalled = true; return render(); }
     render();
     while (state.user === user && state.apiMore && state.items.length < MAX_REELS && alive()) {
-      await new Promise((r) => setTimeout(r, PAGE_DELAY_MS));
-      if (state.user !== user || !(await apiPage())) break;
+      await sleep(PAGE_DELAY_MS);
+      if (!(await pageWithRetry(user))) { if (state.user === user) state.apiStalled = true; break; }
       render();
     }
+    if (state.user === user && state.apiMore) state.apiStalled = true; // hit MAX_REELS
     render();
   }
 
@@ -486,7 +500,10 @@
   };
   const wantsCustom = () => { const e = eff(); return e.sort !== 'default' || e.filter > 0 || e.period > 0; };
   // Our sorted grid replaces Instagram's only when a sort/filter is active, we have data, and we're not scanning.
-  const customMode = () => wantsCustom() && state.items.length > 0 && !state.scanning;
+  // Never when the full list couldn't be loaded (then Instagram's grid stays, so scrolling shows every
+  // reel) or when the person switched to Instagram's grid themselves.
+  const customMode = () => wantsCustom() && state.items.length > 0 && !state.scanning &&
+    !state.native && state.apiOk && !state.apiStalled;
 
   function visible() {
     const e = eff();
@@ -544,6 +561,11 @@
     background: rgba(0,0,0,.65); color: #fff; display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity .12s; }
   .pv svg { width: 16px; height: 16px; }
   .card:hover .pv { opacity: 1; }
+  .mode { font: inherit; font-size: 13px; font-weight: 600; color: var(--fg); background: var(--chip); border: 0; border-radius: 8px; padding: 7px 12px; cursor: pointer; white-space: nowrap; }
+  .mode.on { background: var(--accent); color: #fff; }
+  .note { padding: 10px 4px; font-size: 13px; color: var(--mute); border-bottom: 1px solid var(--line); }
+  .note[hidden] { display: none; }
+  .note .link { font-size: 13px; }
   .foot { padding: 20px 0 28px; text-align: center; color: var(--mute); font-size: 13px; }
   .more { font: inherit; font-size: 13px; font-weight: 600; color: var(--fg); background: var(--chip); border: 0; border-radius: 8px; padding: 9px 18px; cursor: pointer; }
   `;
@@ -587,9 +609,11 @@
               <option value="90">90d</option>
               <option value="365">1y</option>
             </select>
+            <button class="mode" data-a="native" title="Switch between the extension's sorted grid and Instagram's own grid (shows every reel)"></button>
             <button class="icon" data-a="csv" title="Export CSV">${ICON.dl}</button>
           </div>
         </div>
+        <div class="note" data-k="note" hidden></div>
         <div class="grid" data-k="grid" hidden></div>
         <div class="foot" data-k="foot" hidden></div>
       </div>`;
@@ -608,6 +632,12 @@
     root.addEventListener('click', (e) => {
       const a = e.target.closest('[data-a]')?.dataset.a;
       if (a === 'reels') location.assign(`/${state.user}/reels/`);
+      if (a === 'native') {
+        state.native = !state.native;
+        try { chrome.storage.local.set({ native: state.native }); } catch {}
+        render();
+      }
+      if (a === 'retry') { const u = state.user; state.apiStalled = false; state.apiMore = true; render(); loadAllPages(u); }
       if (a === 'dl') { e.preventDefault(); e.stopPropagation(); downloadReel(e.target.closest('[data-a]').dataset.code); }
       if (a === 'pv') { e.preventDefault(); e.stopPropagation(); openPreview(e.target.closest('[data-a]').dataset.code); }
     });
@@ -700,6 +730,15 @@
     $('stats').innerHTML = stats;
 
     const custom = customMode();
+    const mode = root.querySelector('[data-a="native"]');
+    mode.textContent = state.native ? 'Instagram grid' : 'Sorted grid';
+    mode.classList.toggle('on', state.native);
+    const note = $('note');
+    const blocked = wantsCustom() && !state.native && state.apiTried && (!state.apiOk || state.apiStalled);
+    note.hidden = !blocked;
+    if (blocked) note.innerHTML = `Instagram stopped sending the full reel list after ${state.items.length} reels, ` +
+      `so sorting is paused and Instagram's own grid is shown: scroll to see every reel. ` +
+      `<button class="link" data-a="retry">Try again</button>`;
     const grid = $('grid'), foot = $('foot');
     grid.hidden = !custom; foot.hidden = !custom;
     if (custom) {
@@ -1412,8 +1451,8 @@
   }
 
   try {
-    chrome.storage.local.get(['sort', 'filter', 'period'], (s) => {
-      for (const k of ['sort', 'filter', 'period']) if (s?.[k] != null) state[k] = s[k];
+    chrome.storage.local.get(['sort', 'filter', 'period', 'native'], (s) => {
+      for (const k of ['sort', 'filter', 'period', 'native']) if (s?.[k] != null) state[k] = s[k];
       root?.querySelectorAll('select').forEach((sel) => { sel.value = String(state[sel.dataset.s]); });
       render();
     });

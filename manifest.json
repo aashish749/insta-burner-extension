@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Outlier — Reel Analytics",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Find outlier reels on any Instagram profile: median, average, outlier score, sort & filter.",
   "permissions": ["storage", "scripting", "downloads", "sidePanel", "clipboardWrite", "unlimitedStorage"],
   "host_permissions": ["https://www.instagram.com/*", "https://*.cdninstagram.com/*", "https://*.fbcdn.net/*"],
