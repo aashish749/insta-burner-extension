@@ -278,11 +278,12 @@
     st.id = 'outlier-style';
     st.textContent = `[data-outlier-dl]{position:absolute;right:8px;bottom:8px;z-index:4;width:32px;height:32px;border-radius:50%;border:0;
       background:rgba(0,0,0,.65);color:#fff;display:grid;place-items:center;cursor:pointer;opacity:0;transition:opacity .12s}
-      a:hover>[data-outlier-dl]{opacity:1}[data-outlier-dl]:hover{background:#ff3b5c}[data-outlier-dl] svg{width:16px;height:16px}
+      [data-outlier-ov]>[data-outlier-dl]{opacity:1}[data-outlier-dl]:hover{background:#ff3b5c}[data-outlier-dl] svg{width:16px;height:16px}
       [data-outlier-pv]{position:absolute;right:46px;bottom:8px;z-index:4;width:32px;height:32px;border-radius:50%;border:0;
       background:rgba(0,0,0,.65);color:#fff;display:grid;place-items:center;cursor:pointer;opacity:0;transition:opacity .12s}
-      a:hover>[data-outlier-pv]{opacity:1}[data-outlier-pv]:hover{background:#ff3b5c}[data-outlier-pv] svg{width:16px;height:16px}
-      main a[href*="/reel/"] span,main a[href*="/p/"] span{white-space:nowrap!important;word-break:normal!important;overflow-wrap:normal!important}`;
+      [data-outlier-ov]>[data-outlier-pv]{opacity:1}[data-outlier-pv]:hover{background:#ff3b5c}[data-outlier-pv] svg{width:16px;height:16px}
+      [data-outlier-ov]{position:fixed;z-index:2147483000;pointer-events:none;overflow:hidden}
+      [data-outlier-ov]>button{pointer-events:auto}`;
     (document.head || document.documentElement).appendChild(st);
   }
   const swallow = (e) => {
@@ -523,6 +524,7 @@
   }
 
   function ensureMounted() {
+    host?.remove(); return; // "Sort by popularity" removed (2026-12-20): Instagram's profile page stays exactly as Instagram draws it
     if (!state.user) { host?.remove(); return; }
     const a = anchor();
     if (!a) return;
@@ -542,30 +544,11 @@
     return el.contains(host) ? null : el;
   }
 
+  // Instagram's own profile grid is never touched (no sort, no buttons inside its tiles):
+  // adding nodes inside Instagram's tiles made it show the wrong view count on reused tiles.
   function syncNative() {
-    const custom = customMode();
-    const g = nativeGrid();
-    if (g && custom && !g.dataset.outlierHidden) { g.dataset.outlierHidden = g.style.display || 'x'; g.style.display = 'none'; }
-    document.querySelectorAll('[data-outlier-hidden]').forEach((el) => {
-      if (!custom || el !== g) { const d = el.dataset.outlierHidden; el.style.display = d === 'x' ? '' : d; delete el.dataset.outlierHidden; }
-    });
-    if (custom) return;
-    // Instagram's own thumbnails stay as they are: only the hover download / preview buttons are added.
-    document.querySelectorAll('main a[href*="/reel/"]').forEach((a) => {
-      const code = codeOf(a.getAttribute('href'));
-      if (code && !a.querySelector(':scope > [data-outlier-dl]')) {
-        const d = document.createElement('button');
-        d.dataset.outlierDl = ''; d.dataset.code = code; d.title = 'Download reel'; d.innerHTML = ICON.dl;
-        if (getComputedStyle(a).position === 'static') a.style.position = 'relative';
-        a.appendChild(d);
-      }
-      if (code && !a.querySelector(':scope > [data-outlier-pv]')) {
-        const p = document.createElement('button');
-        p.dataset.outlierPv = ''; p.dataset.code = code; p.title = 'Preview (no need to leave the page)'; p.innerHTML = ICON.pv;
-        a.appendChild(p);
-      }
-    });
-    document.querySelectorAll('[data-outlier-badge]').forEach((b) => b.remove()); // old score badges
+    document.querySelectorAll('[data-outlier-hidden]').forEach((el) => { const d = el.dataset.outlierHidden; el.style.display = d === 'x' ? '' : d; delete el.dataset.outlierHidden; });
+    document.querySelectorAll('main a [data-outlier-dl], main a [data-outlier-pv], [data-outlier-badge]').forEach((b) => b.remove());
   }
 
   function render() {
@@ -661,19 +644,31 @@
   function stopHover() {
     if (!hov) return;
     clearTimeout(hov.timer);
-    if (hov.v) { hov.v.pause(); hov.v.removeAttribute('src'); hov.v.load(); hov.v.remove(); }
+    if (hov.v) { hov.v.pause(); hov.v.removeAttribute('src'); hov.v.load(); }
+    hov.ov?.remove();
     hov = null;
   }
   // Finds the reel thumbnail under the pointer — on Instagram's grid or inside our own (shadow DOM) grid.
   const reelAnchor = (e) => e.composedPath().find((el) => el.tagName === 'A' && codeOf(el.getAttribute('href')));
   function onHover(e) {
     if (!alive() || pvOpen()) return;
+    if (hov?.ov && e.composedPath().includes(hov.ov)) return; // pointer is on our buttons above the same tile
     const a = reelAnchor(e);
     if (a === hov?.a) return;
     stopHover();
     if (!a || !state.user) return;
     const code = codeOf(a.getAttribute('href'));
-    const h = hov = { a, code };
+    const r = a.getBoundingClientRect();
+    const ov = document.createElement('div');
+    ov.dataset.outlierOv = '';
+    ov.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
+    const p = document.createElement('button');
+    p.dataset.outlierPv = ''; p.dataset.code = code; p.title = 'Preview (no need to leave the page)'; p.innerHTML = ICON.pv;
+    const d = document.createElement('button');
+    d.dataset.outlierDl = ''; d.dataset.code = code; d.title = 'Download reel'; d.innerHTML = ICON.dl;
+    ov.append(p, d);
+    document.body.appendChild(ov);
+    const h = hov = { a, code, ov };
     h.timer = setTimeout(async () => {
       const url = await videoUrl(code).catch(() => null);
       if (hov !== h || !url || !a.isConnected) return;
@@ -681,13 +676,13 @@
       v.dataset.outlierHover = '';
       v.muted = !(soundOn && canSound()); v.loop = true; v.playsInline = true; v.src = url;
       v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
-      v.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1;pointer-events:none;background:#000;opacity:0;transition:opacity .15s';
+      v.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;background:#000;opacity:0;transition:opacity .15s';
       v.onplaying = () => { v.style.opacity = '1'; };
-      if (getComputedStyle(a).position === 'static') a.style.position = 'relative';
-      a.insertBefore(v, a.querySelector(':scope > .x')); // our grid: keep the score badge above the video
+      ov.insertBefore(v, ov.firstChild);
       h.v = v;
     }, HOVER_DELAY);
   }
+  addEventListener('scroll', () => stopHover(), { capture: true, passive: true });
   document.addEventListener('mouseover', onHover, true);
 
   const PV_CSS = `
@@ -1270,7 +1265,7 @@
     ['pointerup', 'keyup'].forEach((t) => document.removeEventListener(t, onActivate, true));
     document.removeEventListener('mouseover', onHover, true);
     removeEventListener('scroll', onScrollClip, { capture: true });
-    document.querySelectorAll('[data-outlier-badge],[data-outlier-dl],[data-outlier-pv],[data-outlier-hover],#outlier-style').forEach((b) => b.remove());
+    document.querySelectorAll('[data-outlier-badge],[data-outlier-dl],[data-outlier-pv],[data-outlier-hover],[data-outlier-ov],#outlier-style').forEach((b) => b.remove());
     ['click', 'mousedown', 'pointerdown', 'mouseup', 'pointerup'].forEach((t) => document.removeEventListener(t, swallow, true));
     document.querySelectorAll('[data-outlier-hidden]').forEach((el) => { const d = el.dataset.outlierHidden; el.style.display = d === 'x' ? '' : d; delete el.dataset.outlierHidden; });
   }
@@ -1281,7 +1276,6 @@
     placeClip();
     unmuteAll();
     ensureMounted();
-    if (!customMode()) measureLayout();
     syncNative();
   }, 700);
   onRoute();

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Outlier \u2014 Reel Analytics",
-  "version": "1.4.0",
-  "description": "Sort any Instagram profile's reels by views, download, preview, notes.",
+  "version": "1.4.1",
+  "description": "Instagram helper: download, preview, music, notes.",
   "permissions": [
     "storage",
     "scripting",

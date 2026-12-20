@@ -1,6 +1,6 @@
 # Outlier — Reel Analytics (Chrome extension)
 
-Instagram helper: one "Sort by popularity" button on profiles (all reels, most views first), plus download, preview, music and notes. Instagram's own grid stays the default.
+Instagram helper: download, preview, music and notes. Profile pages are left exactly as Instagram draws them (no sort button, nothing added inside the grid tiles; hover a reel for the preview + download buttons).
 
 ## Install
 
@@ -8,7 +8,7 @@ Instagram helper: one "Sort by popularity" button on profiles (all reels, most v
 2. Open `chrome://extensions` in Chrome.
 3. Turn on **Developer mode** (top right).
 4. Click **Load unpacked** and pick the unzipped folder.
-5. Open any Instagram profile. The analytics bar shows up on its own.
+5. Open any Instagram profile and hover a reel for preview + download.
 
 ## Music extractor 🎵
 
