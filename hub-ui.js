@@ -1,5 +1,6 @@
 // Hub sync status in the notes drawer (the syncing itself runs in hub-sync.js, in the background).
 // No login here: it uses whoever is signed in to the Organic Hub in this browser.
+// Hidden while everything works; only shows up when signed out, failing for 15+ min, or paused.
 (() => {
   const $ = (id) => document.getElementById(id);
   const HUB = 'https://organichub.agency';
@@ -9,7 +10,10 @@
   async function show() {
     const { hubOff, hubState: s = {} } = await chrome.storage.local.get(['hubOff', 'hubState']);
     const st = $('hubStatus'), msg = $('hubMsg');
-    const out = !hubOff && s.signedOut, err = !hubOff && !out && s.error;
+    const out = !hubOff && s.signedOut;
+    const err = !hubOff && !out && s.error && Date.now() - (s.at || 0) > 15 * 60000; // one failed sync (e.g. offline for a moment) isn't worth showing
+    $('hub').hidden = !(out || err || hubOff);
+    $('hubForm').hidden = false;
     st.className = hubOff ? '' : out || err ? 'err' : s.at ? 'on' : '';
     st.textContent = hubOff ? 'paused' : out ? 'sign in to the Hub' : err ? 'error' : s.at ? 'on · ' + ago(s.at) : 'starting…';
     msg.className = out || err ? 'err' : '';
@@ -21,10 +25,8 @@
     $('hubLogin').hidden = !out;
     $('hubNow').hidden = !!hubOff || out;
     $('hubOff').textContent = hubOff ? 'Turn on' : 'Pause';
-    if (out) $('hubForm').hidden = false; // show why it isn't working
   }
 
-  $('hubBtn').onclick = () => { $('hubForm').hidden = !$('hubForm').hidden; show(); };
   $('hubLogin').onclick = () => chrome.tabs.create({ url: HUB + '/login' });
   $('hubNow').onclick = async () => { $('hubMsg').textContent = 'Syncing…'; await send({ type: 'hub-sync-now', full: true }); show(); };
   $('hubOff').onclick = async () => { const { hubOff } = await chrome.storage.local.get('hubOff'); await send({ type: 'hub-pause', off: !hubOff }); show(); };

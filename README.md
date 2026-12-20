@@ -37,7 +37,7 @@ Find outlier reels on any Instagram profile: median, average, outlier score, sor
 Nothing to set up: if you're signed in to **organichub.agency** in this browser, your notes sync by themselves
 (a few seconds after each edit, every 5 min as a backup). Your Claude Code (connected to the Hub) can then read them: just say "read my notes about …".
 
-- Status is at the bottom of the notes sidebar (**☁ Hub sync: on**). Not signed in → it says so, with a *Sign in to the Hub* button.
+- You only see it when something is wrong: signed out of the Hub (with a *Sign in to the Hub* button) or sync failing for 15+ min. Otherwise it stays hidden.
 - Each person's notes stay theirs: your Claude Code only sees your own notes.
 - Text, folders, to-dos and saved reel links sync. Images and reel videos stay in the browser.
-- Deleted notes are removed from the Hub too. **Pause** stops syncing.
+- Deleted notes are removed from the Hub too.
