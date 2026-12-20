@@ -19,7 +19,8 @@
     apiOk: false, apiCursor: null, apiMore: false, apiTried: false, apiStalled: false,
     scanning: false, domEnd: false, autoScanned: false, cols: 3, ratio: 3 / 4,
   });
-  const state = { ...fresh(null), sort: 'default', filter: 0, period: 0, native: false };
+  // sorted = the "Sort by popularity" button is on. Off (default) = Instagram's own grid, untouched.
+  const state = { ...fresh(null), sorted: false };
   // Data captured passively from Instagram's own responses (inject.js), kept across navigation.
   const known = new Map();    // username -> numeric id
   const captured = new Map(); // username or id -> Map(code -> raw media)
@@ -55,15 +56,6 @@
   const mean = (arr) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
   const codeOf = (href) => ((href || '').match(/\/(?:reel|p)\/([^/?#]+)/) || [])[1];
 
-  // "9.5m" → 9500000, "7,010" → 7010, "1,2 M" → 1200000
-  function parseCount(t) {
-    const m = t.replace(/ /g, ' ').trim().match(/^(\d[\d.,\s]*?)\s*([kmb])?$/i);
-    if (!m) return null;
-    const mult = { k: 1e3, m: 1e6, b: 1e9 }[(m[2] || '').toLowerCase()] || 1;
-    if (mult > 1) return Math.round(parseFloat(m[1].replace(/\s/g, '').replace(',', '.')) * mult);
-    return parseInt(m[1].replace(/[.,\s]/g, ''), 10);
-  }
-
   function profileFromPath() {
     const seg = location.pathname.split('/').filter(Boolean);
     if (!seg.length || seg.length > 2) return null;
@@ -72,7 +64,6 @@
     if (RESERVED.has(u) || !/^[a-z0-9._]{1,30}$/.test(u)) return null;
     return u;
   }
-  const onReelsTab = () => /^\/[^/]+\/reels\/?$/.test(location.pathname);
 
   function toast(text) {
     const t = document.createElement('div');
@@ -93,16 +84,17 @@
     for (const [k, v] of Object.entries(patch)) {
       if (v == null || v === '') continue;
       if (k === 'views' && it.exact && !patch.exact) continue; // keep exact API numbers over rounded "9.5m"
-      if (k === 'thumb' && it.thumb) continue;
+      if (k === 'thumb' && it.thumb && !patch.api) continue; // API thumbs always win (they belong to this exact reel)
       it[k] = v;
     }
     return it;
   }
 
   // From API / captured media objects (exact numbers + likes + dates).
-  function ingestMedia(m) {
+  function ingestMedia(m, fromApi = false) {
     const code = m && (m.code || m.shortcode);
     if (!code) return;
+    // Views + thumbnail + video all come from this one object, so they always belong to the same reel.
     const cands = m.thumbs || (m.image_versions2?.candidates || []).map((c) => ({ w: c.width, url: c.url }));
     const thumb = (cands.filter((c) => c.url && c.w >= 320).sort((a, b) => a.w - b.w)[0] || cands[0] || {}).url;
     const views = m.play_count ?? m.ig_play_count ?? m.video_play_count ?? m.view_count ?? m.video_view_count;
@@ -111,6 +103,7 @@
       likes: m.like_count, comments: m.comment_count,
       ts: m.taken_at ? m.taken_at * 1000 : null, thumb, video: m.video || bestVideo(m.video_versions) || m.video_url,
       caption: (typeof m.caption === 'string' ? m.caption : m.caption?.text || '').slice(0, 300),
+      api: fromApi || null,
     });
   }
 
@@ -302,68 +295,13 @@
   };
   ['click', 'mousedown', 'pointerdown', 'mouseup', 'pointerup'].forEach((t) => document.addEventListener(t, swallow, true));
 
-  // The view count is the number in the bottom part of the thumbnail, next to the ▶/👁 icon.
-  // The hover overlay (♥ likes, 💬 comments) sits in the middle, so anything not near the bottom
-  // — or labelled as likes/comments — is ignored.
-  function readViews(a) {
-    const box = a.getBoundingClientRect();
-    if (!box.height) return null;
-    const tw = document.createTreeWalker(a, NodeFilter.SHOW_TEXT);
-    const range = document.createRange();
-    for (let n; (n = tw.nextNode());) {
-      const v = parseCount(n.textContent);
-      if (v == null) continue;
-      if (n.parentElement?.closest('[data-outlier-badge],[data-outlier-dl],[data-outlier-pv]')) continue;
-      const labelled = n.parentElement?.closest('*:has(> svg[aria-label])')?.querySelector(':scope > svg[aria-label]');
-      if (labelled && /like|comment|heart|j.aime|me gusta|comentario|commentaire/i.test(labelled.getAttribute('aria-label'))) continue;
-      range.selectNodeContents(n);
-      const r = range.getBoundingClientRect();
-      if (!r.width || !r.height) continue; // hidden
-      const cy = (r.top + r.bottom) / 2;
-      if (cy > box.top + box.height * 0.7) return v;
-    }
-    return null;
-  }
-
-  // Read the reels grid Instagram has drawn: view counts are printed on every thumbnail.
-  function scanDom() {
-    if (!state.user || !onReelsTab()) return false;
-    const links = [...document.querySelectorAll('main a[href*="/reel/"]')];
-    if (!links.length) return false;
-    // Keep posting order stable even if Instagram unloads rows above.
-    let base = 0;
-    for (let i = 0; i < links.length; i++) {
-      const seen = state.byCode.get(codeOf(links[i].getAttribute('href')));
-      if (seen && Number.isFinite(seen.order)) { base = seen.order - i; break; }
-    }
-    let changed = false;
-    links.forEach((a, i) => {
-      const code = codeOf(a.getAttribute('href'));
-      if (!code) return;
-      const views = readViews(a);
-      if (views == null) return; // e.g. reel is hovered: Instagram swaps views for likes/comments
-      const img = a.querySelector('img');
-      let thumb = img?.currentSrc || img?.src || '';
-      if (!thumb) {
-        const bg = [...a.querySelectorAll('div')].map((d) => d.style.backgroundImage).find(Boolean);
-        thumb = (bg?.match(/url\("?(.*?)"?\)/) || [])[1] || '';
-      }
-      const prev = state.byCode.get(code);
-      if (!prev || (!prev.exact && prev.views !== views) || !Number.isFinite(prev.order)) changed = true;
-      upsert(code, {
-        views, thumb, order: prev && Number.isFinite(prev.order) ? prev.order : base + i,
-        pinned: !!a.querySelector('svg[aria-label*="pin" i], svg[aria-label*="épingl" i], svg[aria-label*="fijad" i]') || null,
-        caption: img?.alt?.slice(0, 300),
-      });
-    });
-    // Match our grid to Instagram's layout.
-    const r0 = links[0].getBoundingClientRect();
-    if (r0.width > 0 && r0.height > 0) {
-      state.cols = Math.min(6, Math.max(2, links.filter((a) => Math.abs(a.getBoundingClientRect().top - r0.top) < 3).length));
-      state.ratio = r0.width / r0.height;
-    }
-    if (changed) scoreAll();
-    return changed;
+  // Copy Instagram's grid layout (columns + thumbnail shape) so the sorted grid looks the same.
+  function measureLayout() {
+    const links = [...document.querySelectorAll('main a[href*="/reel/"], main a[href*="/p/"]')];
+    const r0 = links[0]?.getBoundingClientRect();
+    if (!r0 || !r0.width || !r0.height) return;
+    state.cols = Math.min(6, Math.max(2, links.filter((a) => Math.abs(a.getBoundingClientRect().top - r0.top) < 3).length));
+    state.ratio = r0.width / r0.height;
   }
 
   // Posting order: grid position when we have it, otherwise date.
@@ -422,7 +360,7 @@
       if (state.apiCursor) body.max_id = state.apiCursor;
       const r = await ig('/api/v1/clips/user/', body);
       if (state.user !== user) return false;
-      (r.items || []).forEach((x) => ingestMedia(x.media));
+      (r.items || []).forEach((x) => ingestMedia(x.media, true));
       state.apiOk = true;
       state.apiCursor = r.paging_info?.max_id || null;
       state.apiMore = !!(r.paging_info?.more_available && state.apiCursor);
@@ -451,17 +389,26 @@
     }
     return false;
   }
+  // Runs only when the "Sort by popularity" button is clicked (never in the background).
   async function loadAllPages(user) {
-    state.apiStalled = false;
-    if (!(await pageWithRetry(user))) { if (state.user === user) state.apiStalled = true; return render(); }
+    if (state.scanning) return;
+    state.scanning = true; state.apiStalled = false;
     render();
-    while (state.user === user && state.apiMore && state.items.length < MAX_REELS && alive()) {
-      await sleep(PAGE_DELAY_MS);
-      if (!(await pageWithRetry(user))) { if (state.user === user) state.apiStalled = true; break; }
+    try {
+      if (!state.apiTried || state.apiMore) {
+        if (!(await pageWithRetry(user))) { if (state.user === user) state.apiStalled = true; return; }
+        render();
+        while (state.user === user && state.apiMore && apiItems().length < MAX_REELS && alive()) {
+          await sleep(PAGE_DELAY_MS);
+          if (!(await pageWithRetry(user))) { if (state.user === user) state.apiStalled = true; break; }
+          render();
+        }
+        if (state.user === user && state.apiMore) state.apiStalled = true; // hit MAX_REELS
+      }
+    } finally {
+      if (state.user === user) state.scanning = false;
       render();
     }
-    if (state.user === user && state.apiMore) state.apiStalled = true; // hit MAX_REELS
-    render();
   }
 
   // Passive capture from inject.js.
@@ -489,36 +436,15 @@
   }
 
   // ---------- view model ----------
-  const hasDates = () => state.items.some((x) => x.ts);
-  const hasLikes = () => state.items.some((x) => x.likes != null);
-  const eff = () => {
-    const needLikes = ['likes', 'comments', 'eng'].includes(state.sort);
-    return {
-      sort: needLikes && !hasLikes() ? 'score' : state.sort,
-      period: hasDates() ? state.period : 0,
-      filter: state.filter,
-    };
-  };
-  const wantsCustom = () => { const e = eff(); return e.sort !== 'default' || e.filter > 0 || e.period > 0; };
-  // Our sorted grid replaces Instagram's only when a sort/filter is active, we have data, and we're not scanning.
-  // Never when the full list couldn't be loaded (then Instagram's grid stays, so scrolling shows every
-  // reel) or when the person switched to Instagram's grid themselves.
-  const customMode = () => wantsCustom() && state.items.length > 0 && !state.scanning &&
-    !state.native && state.apiOk && !state.apiStalled;
+  // Only reels that came straight from Instagram's reel list for this profile (exact views, matching thumbnail).
+  const apiItems = () => state.items.filter((x) => x.api);
+  // The sorted grid replaces Instagram's only after the button was clicked AND the whole list has loaded.
+  // While loading (or if nothing came back) Instagram's own grid stays.
+  const customMode = () => state.sorted && !state.scanning && apiItems().length > 0;
 
   function visible() {
-    const e = eff();
-    const cutoff = e.period ? Date.now() - e.period * 864e5 : 0;
-    const inPeriod = state.items.filter((x) => x.views > 0 && (!cutoff || (x.ts && x.ts >= cutoff)));
-    const shown = inPeriod.filter((x) => x.score >= e.filter);
-    const key = {
-      default: (x) => -chron(x), new: (x) => -chron(x),
-      score: (x) => x.score, views: (x) => x.views,
-      likes: (x) => x.likes ?? -1, comments: (x) => x.comments ?? -1,
-      eng: (x) => (x.views && x.likes != null ? (x.likes + (x.comments || 0)) / x.views : -1),
-    }[e.sort];
-    shown.sort((a, b) => key(b) - key(a));
-    return { inPeriod, shown };
+    const shown = apiItems().sort((a, b) => (b.views || 0) - (a.views || 0));
+    return { shown };
   }
 
   // ---------- inline UI ----------
@@ -528,19 +454,8 @@
   .wrap { --fg: #0f1419; --mute: #737373; --line: #dbdbdb; --chip: #efefef; --accent: #ff3b5c;
     font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--fg); }
   .wrap.dark { --fg: #f5f5f5; --mute: #a8a8a8; --line: #363636; --chip: #262626; }
-  .bar { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 12px 4px; border-bottom: 1px solid var(--line); }
-  .stats { display: flex; gap: 18px; flex: 1; min-width: 0; color: var(--mute); font-size: 13px; white-space: nowrap; align-items: center; }
-  .stats b { color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; margin-right: 4px; }
-  .stats .hot b { color: var(--accent); }
+  .bar { display: flex; justify-content: flex-end; padding: 8px 4px; }
   .link { background: none; border: 0; font: inherit; color: var(--fg); font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
-  .ctl { display: flex; gap: 6px; align-items: center; }
-  select { appearance: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--fg); cursor: pointer;
-    background: var(--chip) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%23888' fill='none' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 9px center;
-    border: 0; border-radius: 8px; padding: 7px 26px 7px 12px; }
-  select:disabled { opacity: .4; cursor: default; }
-  .icon { background: none; border: 0; color: var(--mute); cursor: pointer; width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; }
-  .icon:hover { background: var(--chip); color: var(--fg); }
-  .icon svg { width: 16px; height: 16px; }
   .grid { display: grid; grid-template-columns: repeat(var(--cols, 3), 1fr); gap: 2px; padding-top: 2px; }
   .grid[hidden], .foot[hidden] { display: none; }
   .card { position: relative; display: block; aspect-ratio: var(--ratio, .75); overflow: hidden; background: var(--chip); color: #fff; text-decoration: none; }
@@ -583,62 +498,21 @@
     root = host.attachShadow({ mode: 'open' });
     root.innerHTML = `<style>${CSS}</style>
       <div class="wrap">
-        <div class="bar">
-          <div class="stats" data-k="stats"></div>
-          <div class="ctl">
-            <select data-s="sort" title="Sort">
-              <option value="default">Default order</option>
-              <option value="score">Outlier score</option>
-              <option value="views">Most views</option>
-              <option value="new">Newest</option>
-              <option value="eng" data-likes>Engagement</option>
-              <option value="likes" data-likes>Most likes</option>
-              <option value="comments" data-likes>Most comments</option>
-            </select>
-            <select data-s="filter" title="Minimum outlier score">
-              <option value="0">All</option>
-              <option value="1.5">1.5×+</option>
-              <option value="2">2×+</option>
-              <option value="3">3×+</option>
-              <option value="5">5×+</option>
-              <option value="10">10×+</option>
-            </select>
-            <select data-s="period" title="Posted within">
-              <option value="0">All time</option>
-              <option value="7">7d</option>
-              <option value="30">30d</option>
-              <option value="90">90d</option>
-              <option value="365">1y</option>
-            </select>
-            <button class="mode" data-a="native" title="Switch between the extension's sorted grid and Instagram's own grid (shows every reel)"></button>
-            <button class="icon" data-a="csv" title="Export CSV">${ICON.dl}</button>
-          </div>
-        </div>
+        <div class="bar"><button class="mode" data-a="sort"></button></div>
         <div class="note" data-k="note" hidden></div>
         <div class="grid" data-k="grid" hidden></div>
         <div class="foot" data-k="foot" hidden></div>
       </div>`;
     $ = (k) => root.querySelector(`[data-k="${k}"]`);
 
-    root.querySelectorAll('select').forEach((sel) => {
-      sel.value = String(state[sel.dataset.s]);
-      sel.onchange = () => {
-        const k = sel.dataset.s;
-        state[k] = k === 'sort' ? sel.value : Number(sel.value);
-        try { chrome.storage.local.set({ [k]: state[k] }); } catch {}
-        render();
-      };
-    });
-    root.querySelector('[data-a="csv"]').onclick = exportCsv;
     root.addEventListener('click', (e) => {
       const a = e.target.closest('[data-a]')?.dataset.a;
-      if (a === 'reels') location.assign(`/${state.user}/reels/`);
-      if (a === 'native') {
-        state.native = !state.native;
-        try { chrome.storage.local.set({ native: state.native }); } catch {}
-        render();
+      if (a === 'sort') {
+        state.sorted = !state.sorted;
+        if (state.sorted) loadAllPages(state.user); else render();
+        scrollTo({ top: Math.min(scrollY, host.getBoundingClientRect().top + scrollY - 80) });
       }
-      if (a === 'retry') { const u = state.user; state.apiStalled = false; state.apiMore = true; render(); loadAllPages(u); }
+      if (a === 'retry') { state.apiMore = true; loadAllPages(state.user); }
       if (a === 'dl') { e.preventDefault(); e.stopPropagation(); downloadReel(e.target.closest('[data-a]').dataset.code); }
       if (a === 'pv') { e.preventDefault(); e.stopPropagation(); openPreview(e.target.closest('[data-a]').dataset.code); }
     });
@@ -668,20 +542,15 @@
     return el.contains(host) ? null : el;
   }
 
-  function badgeStyle(s) {
-    const bg = s >= OUTLIER_X ? '#ff3b5c' : s >= 1.5 ? '#111' : 'rgba(0,0,0,.6)';
-    return `position:absolute;top:10px;left:10px;z-index:3;pointer-events:none;color:#fff;font:700 14px -apple-system,system-ui,sans-serif;padding:3px 9px;border-radius:99px;background:${bg};box-shadow:0 1px 4px rgba(0,0,0,.3)`;
-  }
-
   function syncNative() {
     const custom = customMode();
     const g = nativeGrid();
-    if (g && custom && !g.dataset.outlierHidden) { g.dataset.outlierHidden = '1'; g.style.display = 'none'; }
+    if (g && custom && !g.dataset.outlierHidden) { g.dataset.outlierHidden = g.style.display || 'x'; g.style.display = 'none'; }
     document.querySelectorAll('[data-outlier-hidden]').forEach((el) => {
-      if (!custom || el !== g) { delete el.dataset.outlierHidden; el.style.display = ''; }
+      if (!custom || el !== g) { const d = el.dataset.outlierHidden; el.style.display = d === 'x' ? '' : d; delete el.dataset.outlierHidden; }
     });
     if (custom) return;
-    // Score badge on every one of Instagram's own reel thumbnails.
+    // Instagram's own thumbnails stay as they are: only the hover download / preview buttons are added.
     document.querySelectorAll('main a[href*="/reel/"]').forEach((a) => {
       const code = codeOf(a.getAttribute('href'));
       if (code && !a.querySelector(':scope > [data-outlier-dl]')) {
@@ -695,90 +564,46 @@
         p.dataset.outlierPv = ''; p.dataset.code = code; p.title = 'Preview (no need to leave the page)'; p.innerHTML = ICON.pv;
         a.appendChild(p);
       }
-      const it = state.byCode.get(code);
-      let b = a.querySelector(':scope > [data-outlier-badge]');
-      if (!it || !it.views) { b?.remove(); return; }
-      if (!b) {
-        b = document.createElement('span');
-        b.dataset.outlierBadge = '';
-        if (getComputedStyle(a).position === 'static') a.style.position = 'relative';
-        a.appendChild(b);
-      }
-      const txt = xfmt(it.score);
-      if (b.textContent !== txt) { b.textContent = txt; b.style.cssText = badgeStyle(it.score); }
     });
+    document.querySelectorAll('[data-outlier-badge]').forEach((b) => b.remove()); // old score badges
   }
 
   function render() {
     if (!root) return;
-    const { inPeriod, shown } = visible();
-    const views = inPeriod.map((x) => x.views);
+    const n = apiItems().length;
+    const btn = root.querySelector('[data-a="sort"]');
+    btn.textContent = !state.sorted ? 'Sort by popularity'
+      : state.scanning ? `Loading all reels… ${n}` : 'Sorted by views  ✕';
+    btn.title = state.sorted ? 'Back to Instagram’s own grid' : 'Show every reel, most views first';
+    btn.classList.toggle('on', state.sorted);
 
-    // Disable controls that need data we don't have.
-    const likesOk = hasLikes(), datesOk = hasDates();
-    root.querySelectorAll('option[data-likes]').forEach((o) => { o.disabled = !likesOk; });
-    const per = root.querySelector('[data-s="period"]');
-    per.disabled = !datesOk;
-    per.title = datesOk ? 'Posted within' : 'Post dates aren’t available for this profile';
-
-    let stats;
-    if (views.length) stats =
-      `<span><b>${fmt(median(views))}</b>median</span><span><b>${fmt(mean(views))}</b>avg</span>` +
-      `<span class="hot"><b>${inPeriod.filter((x) => x.score >= OUTLIER_X).length}</b>outliers</span>` +
-      `<span><b>${inPeriod.length}</b>reels</span>`;
-    else if (!onReelsTab()) stats = `<span>Open the <button class="link" data-a="reels">Reels tab</button> to analyze views</span>`;
-    else stats = '<span>Reading reels…</span>';
-    $('stats').innerHTML = stats;
+    const note = $('note');
+    note.hidden = !(state.sorted && !state.scanning && state.apiStalled);
+    if (!note.hidden) note.innerHTML = (n
+      ? `Instagram stopped sending reels after ${n}, so only those ${n} are sorted. `
+      : 'Instagram didn’t send the reel list, so Instagram’s own grid is shown. ') +
+      '<button class="link" data-a="retry">Try again</button>';
 
     const custom = customMode();
-    const mode = root.querySelector('[data-a="native"]');
-    mode.textContent = state.native ? 'Instagram grid' : 'Sorted grid';
-    mode.classList.toggle('on', state.native);
-    const note = $('note');
-    const blocked = wantsCustom() && !state.native && state.apiTried && (!state.apiOk || state.apiStalled);
-    note.hidden = !blocked;
-    if (blocked) note.innerHTML = `Instagram stopped sending the full reel list after ${state.items.length} reels, ` +
-      `so sorting is paused and Instagram's own grid is shown: scroll to see every reel. ` +
-      `<button class="link" data-a="retry">Try again</button>`;
     const grid = $('grid'), foot = $('foot');
     grid.hidden = !custom; foot.hidden = !custom;
     if (custom) {
+      const { shown } = visible();
       grid.style.setProperty('--cols', state.cols);
       grid.style.setProperty('--ratio', state.ratio);
       grid.innerHTML = shown.map((x) => {
-        const cls = x.score >= OUTLIER_X ? 'hot' : x.score >= 1.5 ? 'mid' : '';
-        const sub = x.ts ? age(x.ts) : x.likes != null ? '♥ ' + fmt(x.likes) : '';
+        const sub = x.ts ? age(x.ts) : '';
         const tip = [x.likes != null && `${fmt(x.likes)} likes`, x.comments != null && `${fmt(x.comments)} comments`, x.caption].filter(Boolean).join(' · ');
         return `<a class="card" href="${esc(x.url)}" title="${esc(tip)}">
           ${x.thumb ? `<img src="${esc(x.thumb)}" loading="lazy" alt="">` : ''}
-          <span class="x ${cls}">${xfmt(x.score)}</span>
           <span class="views">${ICON.play}${fmt(x.views)}</span>${sub ? `<span class="sub">${sub}</span>` : ''}
           <button class="pv" data-a="pv" data-code="${esc(x.code)}" title="Preview (no need to leave the page)">${ICON.pv}</button>
           <button class="dl" data-a="dl" data-code="${esc(x.code)}" title="Download reel">${ICON.dl}</button></a>`;
       }).join('');
-      foot.innerHTML =
-        (!shown.length ? '<p style="margin-bottom:12px">No reels match these filters.</p>' : '') +
-        (state.apiMore && state.items.length < MAX_REELS ? `${state.items.length} reels analyzed · loading more…` : `${state.items.length} reels analyzed`);
+      foot.textContent = `${shown.length} reels · most views first`;
     }
     syncNative();
   }
-
-  function exportCsv() {
-    const { shown } = visible();
-    if (!shown.length) return toast('Nothing to export yet');
-    const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const rows = [['url', 'views', 'outlier_x', 'likes', 'comments', 'engagement_pct', 'posted', 'pinned', 'caption']]
-      .concat(shown.map((x) => [x.url, x.views, x.score.toFixed(2), x.likes, x.comments,
-        x.views && x.likes != null ? (((x.likes + (x.comments || 0)) / x.views) * 100).toFixed(2) : '',
-        x.ts ? new Date(x.ts).toISOString().slice(0, 10) : '', x.pinned ? 'yes' : '', (x.caption || '').replace(/\s+/g, ' ')]));
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([rows.map((r) => r.map(q).join(',')).join('\n')], { type: 'text/csv' }));
-    a.download = `${state.user}-reels.csv`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  }
-
-
 
   // ---------- 🔊 always sound on ----------
   // Instagram mutes reels by default. Unmute every video unless *you* muted one (we remember that choice).
@@ -1375,12 +1200,11 @@
   function onRoute() {
     const u = profileFromPath();
     if (u === state.user) return;
-    Object.assign(state, fresh(u));
+    Object.assign(state, fresh(u), { sorted: false }); // every profile opens on Instagram's own grid
     document.querySelectorAll('[data-outlier-badge]').forEach((b) => b.remove());
     if (u) {
       pullCaptured();
       window.postMessage({ __outlierRescan: 1 }, location.origin);
-      setTimeout(() => { if (state.user === u && !state.apiTried) loadAllPages(u); }, 800);
     }
     render();
   }
@@ -1448,16 +1272,8 @@
     removeEventListener('scroll', onScrollClip, { capture: true });
     document.querySelectorAll('[data-outlier-badge],[data-outlier-dl],[data-outlier-pv],[data-outlier-hover],#outlier-style').forEach((b) => b.remove());
     ['click', 'mousedown', 'pointerdown', 'mouseup', 'pointerup'].forEach((t) => document.removeEventListener(t, swallow, true));
-    document.querySelectorAll('[data-outlier-hidden]').forEach((el) => { el.style.display = ''; delete el.dataset.outlierHidden; });
+    document.querySelectorAll('[data-outlier-hidden]').forEach((el) => { const d = el.dataset.outlierHidden; el.style.display = d === 'x' ? '' : d; delete el.dataset.outlierHidden; });
   }
-
-  try {
-    chrome.storage.local.get(['sort', 'filter', 'period', 'native'], (s) => {
-      for (const k of ['sort', 'filter', 'period', 'native']) if (s?.[k] != null) state[k] = s[k];
-      root?.querySelectorAll('select').forEach((sel) => { sel.value = String(state[sel.dataset.s]); });
-      render();
-    });
-  } catch {}
 
   const tick = setInterval(() => {
     if (!alive()) return teardown();
@@ -1465,8 +1281,8 @@
     placeClip();
     unmuteAll();
     ensureMounted();
-    if (!customMode() && scanDom()) render();
-    else syncNative();
+    if (!customMode()) measureLayout();
+    syncNative();
   }, 700);
   onRoute();
 })();

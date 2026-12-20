@@ -1,6 +1,6 @@
 # Outlier — Reel Analytics (Chrome extension)
 
-Find outlier reels on any Instagram profile: median, average, outlier score, sort & filter.
+Instagram helper: one "Sort by popularity" button on profiles (all reels, most views first), plus download, preview, music and notes. Instagram's own grid stays the default.
 
 ## Install
 
