@@ -37,6 +37,8 @@ const write = (name, fn) => new Promise((ok, bad) => {
 });
 
 const bus = new BroadcastChannel('outlier-notes'); // keeps sidebars in other windows up to date
+const hubSoon = () => { try { chrome.runtime.sendMessage({ type: 'hub-sync-soon' }).catch(() => {}); } catch {} }; // hub-sync.js pushes changes to the Hub
+const _post = bus.postMessage.bind(bus); bus.postMessage = (m) => { _post(m); hubSoon(); };
 let note = null, lines = [], saveT = 0, dirty = false;
 
 function changed() { dirty = true; clearTimeout(saveT); saveT = setTimeout(save, 250); }

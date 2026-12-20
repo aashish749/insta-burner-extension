@@ -1,4 +1,4 @@
-importScripts('db.js');
+importScripts('db.js', 'hub-sync.js');
 
 const IG = 'https://www.instagram.com/';
 
@@ -82,6 +82,7 @@ async function saveReel({ code, url, user, caption }) {
     await new Promise((ok, bad) => { tx.oncomplete = ok; tx.onerror = tx.onabort = () => bad(tx.error); });
     const bus = new BroadcastChannel('outlier-notes');
     bus.postMessage({ id }); bus.close();
+    hubSyncSoon();
     return { ok: true, folder: (folder || INSPIRATION).name };
   } finally { db.close(); }
 }

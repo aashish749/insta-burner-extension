@@ -30,4 +30,14 @@ Find outlier reels on any Instagram profile: median, average, outlier score, sor
 - The sidebar has a search bar: finds notes by title, text or reel link. Esc clears it.
 - Type `/` for blocks: text, headings 1–3, to-do, bulleted and numbered lists, callout, accordion, image, gallery, divider.
 - Images can also be pasted or dropped in.
-- Notes save automatically, on this computer only. Removing the extension deletes them.
+- Notes save automatically on this computer. Removing the extension deletes them (unless they're synced to the Hub).
+
+## Hub sync ☁ (Claude Code reads your notes)
+
+1. Organic Hub → avatar menu → **Connect Claude Code** → make a key (the whole command is fine too).
+2. In the notes sidebar, click **☁ Hub sync** at the bottom → paste it → **Connect**.
+3. Done. Every edit syncs a few seconds later (and every 5 min as a backup). Your Claude Code (connected to the Hub with the same account) can now read them: just say "read my notes about …".
+
+- Each person's notes stay theirs: your Claude Code only sees your own notes.
+- Text, folders, to-dos and saved reel links sync. Images and reel videos stay in the browser.
+- Deleted notes are removed from the Hub too. **Disconnect** stops syncing.

@@ -21,6 +21,15 @@
     <input id="search" type="search" placeholder="Search notes" aria-label="Search notes" autocomplete="off" spellcheck="false">
     <button id="addFolder">+ New folder</button>
     <div id="list"></div>
+    <div id="hub">
+      <button id="hubBtn" title="Sync notes to the Organic Hub so Claude Code can read them">☁ Hub sync: <span id="hubStatus">off</span></button>
+      <form id="hubForm" hidden>
+        <p id="hubHelp">Paste your Hub key (Hub → avatar menu → Connect Claude Code → new key). The whole command works too.</p>
+        <input id="hubKey" type="password" placeholder="ohk_…" autocomplete="off" spellcheck="false">
+        <div class="row"><button type="submit" id="hubGo">Connect</button><button type="button" id="hubNow" hidden>Sync now</button><button type="button" id="hubOff" hidden>Disconnect</button></div>
+        <p id="hubMsg"></p>
+      </form>
+    </div>
     <div id="grip" title="Drag to resize · double-click to reset"></div>
   </nav>
 
@@ -37,5 +46,6 @@
   <script src="panel.js"></script>
   <script src="db.js"></script>
   <script src="notes.js"></script>
+  <script src="hub-ui.js"></script>
 </body>
 </html>
