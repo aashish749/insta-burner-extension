@@ -72,8 +72,7 @@ async function hubSync(full = false) {
     const { off, key, url, state } = await hubSettings();
     if (off) return { ok: false, error: 'Paused' };
     try {
-      const me = await hubFetch(url, key); // who is signed in; another person → send everything again
-      if (state.user && state.user !== me.name) full = true;
+      // All the checking happens here in the browser; the Hub only hears from us when a note really changed.
       if (!state.hashes) full = true;
       const { notes, folders } = await readAllNotes();
       const old = full ? {} : state.hashes || {};
@@ -96,16 +95,23 @@ async function hubSync(full = false) {
       }
       const keep = Object.keys(hashes);
       const gone = Object.keys(old).some((id) => !(id in hashes));
-      if (changed.length || gone || full) {
-        const batches = []; // keep each request small (Vercel caps a request at ~4 MB)
-        for (let i = 0; i < changed.length; i += 25) batches.push(changed.slice(i, i + 25));
-        if (!batches.length) batches.push([]);
-        for (let b = 0; b < batches.length; b++) {
-          const last = b === batches.length - 1; // the full id list goes last, so deletions happen after the upserts
-          await hubFetch(url, key, { method: 'POST', body: JSON.stringify({ notes: batches[b], keep: last ? keep : undefined }) });
-        }
+      const retry = state.error || state.signedOut; // last time failed → check again (e.g. signed in since)
+      if (!changed.length && !gone && !full && !retry) return { ok: true, sent: 0, count: keep.length }; // nothing to do, no request
+
+      const batches = []; // keep each request small (Vercel caps a request at ~4 MB)
+      for (let i = 0; i < changed.length; i += 25) batches.push(changed.slice(i, i + 25));
+      if (!batches.length) batches.push([]);
+      let me = {};
+      for (let b = 0; b < batches.length; b++) {
+        const last = b === batches.length - 1; // the id list (for deletions) only when something was deleted, after the upserts
+        me = await hubFetch(url, key, { method: 'POST', body: JSON.stringify({ notes: batches[b], keep: last && (gone || full) ? keep : undefined }) });
       }
-      await chrome.storage.local.set({ hubState: { hashes, at: Date.now(), error: '', signedOut: false, user: me.name, count: keep.length } });
+      if (me.name && state.user && me.name !== state.user && !full) { // someone else signed in to the Hub here → give them everything
+        await chrome.storage.local.set({ hubState: { user: me.name } }); // no hashes → the next run sends everything
+        again = true;
+        return { ok: true, sent: 0, switched: true };
+      }
+      await chrome.storage.local.set({ hubState: { hashes, at: Date.now(), error: '', signedOut: false, user: me.name || state.user, count: keep.length } });
       return { ok: true, sent: changed.length, count: keep.length };
     } catch (e) {
       const error = e?.message || String(e);
