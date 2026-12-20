@@ -1,6 +1,7 @@
-// Hub sync: pushes notes (text + reel links, not images/videos) to the Organic Hub with the person's own key,
-// so their Claude Code can read them (MCP tools list/search/read_extension_note). Runs in background.js.
-// Settings live in chrome.storage.local: hubKey, hubUrl, hubState { hashes, at, error, name, count }.
+// Hub sync: pushes notes (text + reel links, not images/videos) to the Organic Hub as whoever is signed in to
+// the Hub in this browser (their login cookie; no key needed), so their Claude Code can read them
+// (MCP tools list/search/read_extension_note). Runs in background.js. On by default; "Pause" turns it off.
+// chrome.storage.local: hubOff, hubKey (optional), hubUrl, hubState { hashes, at, error, signedOut, name, count, user }.
 
 const HUB_DEFAULT = 'https://organichub.agency';
 const SYNC_DELAY = 4000; // after an edit, wait for typing to settle
@@ -42,17 +43,16 @@ function hashOf(s) { // small, fast string hash (FNV-1a), enough to spot changed
 let syncT = 0, running = null, again = false;
 
 async function hubSettings() {
-  const s = await chrome.storage.local.get(['hubKey', 'hubUrl', 'hubState']);
-  return { key: s.hubKey || '', url: (s.hubUrl || HUB_DEFAULT).replace(/\/+$/, ''), state: s.hubState || {} };
+  const s = await chrome.storage.local.get(['hubKey', 'hubUrl', 'hubState', 'hubOff']);
+  return { off: !!s.hubOff, key: s.hubKey || '', url: (s.hubUrl || HUB_DEFAULT).replace(/\/+$/, ''), state: s.hubState || {} };
 }
 
 async function hubFetch(url, key, init = {}) {
-  const res = await fetch(url + '/api/extension/notes', {
-    ...init,
-    headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-  });
+  const headers = { 'Content-Type': 'application/json' };
+  if (key) headers.Authorization = 'Bearer ' + key;
+  const res = await fetch(url + '/api/extension/notes', { ...init, headers, credentials: 'include' }); // sends the Hub login cookie
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.error || `Hub answered ${res.status}`);
+  if (!res.ok) { const e = new Error(body.error || `Hub answered ${res.status}`); e.signedOut = res.status === 401; throw e; }
   return body;
 }
 
@@ -69,9 +69,12 @@ async function readAllNotes() {
 async function hubSync(full = false) {
   if (running) { again = true; return running; }
   running = (async () => {
-    const { key, url, state } = await hubSettings();
-    if (!key) return { ok: false, error: 'Not connected' };
+    const { off, key, url, state } = await hubSettings();
+    if (off) return { ok: false, error: 'Paused' };
     try {
+      const me = await hubFetch(url, key); // who is signed in; another person → send everything again
+      if (state.user && state.user !== me.name) full = true;
+      if (!state.hashes) full = true;
       const { notes, folders } = await readAllNotes();
       const old = full ? {} : state.hashes || {};
       const hashes = {}, changed = [];
@@ -102,11 +105,11 @@ async function hubSync(full = false) {
           await hubFetch(url, key, { method: 'POST', body: JSON.stringify({ notes: batches[b], keep: last ? keep : undefined }) });
         }
       }
-      await chrome.storage.local.set({ hubState: { ...state, hashes, at: Date.now(), error: '', count: keep.length } });
+      await chrome.storage.local.set({ hubState: { hashes, at: Date.now(), error: '', signedOut: false, user: me.name, count: keep.length } });
       return { ok: true, sent: changed.length, count: keep.length };
     } catch (e) {
       const error = e?.message || String(e);
-      await chrome.storage.local.set({ hubState: { ...state, error, failedAt: Date.now() } });
+      await chrome.storage.local.set({ hubState: { ...state, error, signedOut: !!e?.signedOut, failedAt: Date.now() } });
       return { ok: false, error };
     }
   })();
@@ -118,31 +121,18 @@ async function hubSync(full = false) {
 
 function hubSyncSoon() { clearTimeout(syncT); syncT = setTimeout(() => hubSync(), SYNC_DELAY); }
 
-/** Checks a key with the Hub, then saves it and sends every note. */
-async function hubConnect(rawKey, rawUrl) {
-  const key = (String(rawKey || '').match(/ohk_[A-Za-z0-9_-]+/) || [])[0]; // the whole "Connect Claude Code" command works too
-  if (!key) return { ok: false, error: 'No Hub key found. It starts with ohk_' };
-  const url = (rawUrl || HUB_DEFAULT).trim().replace(/\/+$/, '');
-  try {
-    const me = await hubFetch(url, key);
-    await chrome.storage.local.set({ hubKey: key, hubUrl: url, hubState: { name: me.name } });
-    const r = await hubSync(true);
-    return r.ok ? { ok: true, name: me.name, count: r.count } : r;
-  } catch (e) { return { ok: false, error: e?.message || String(e) }; }
-}
-
-async function hubDisconnect() {
-  await chrome.storage.local.remove(['hubKey', 'hubState']);
-  return { ok: true };
+async function hubPause(off) {
+  await chrome.storage.local.set({ hubOff: !!off });
+  return off ? { ok: true } : hubSync(true);
 }
 
 // Edits in any notes window → sync a few seconds later. Every 5 min as a safety net.
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   if (msg?.type === 'hub-sync-soon') { hubSyncSoon(); return; }
   if (msg?.type === 'hub-sync-now') { hubSync(!!msg.full).then(reply); return true; }
-  if (msg?.type === 'hub-connect') { hubConnect(msg.key, msg.url).then(reply); return true; }
-  if (msg?.type === 'hub-disconnect') { hubDisconnect().then(reply); return true; }
+  if (msg?.type === 'hub-pause') { hubPause(msg.off).then(reply); return true; }
 });
 chrome.alarms?.create('hub-sync', { periodInMinutes: 5 });
 chrome.alarms?.onAlarm.addListener((a) => { if (a.name === 'hub-sync') hubSync(); });
 chrome.runtime.onStartup.addListener(() => hubSync());
+chrome.runtime.onInstalled.addListener(() => hubSync()); // first sync right after install / reload

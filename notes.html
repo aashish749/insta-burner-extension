@@ -22,13 +22,11 @@
     <button id="addFolder">+ New folder</button>
     <div id="list"></div>
     <div id="hub">
-      <button id="hubBtn" title="Sync notes to the Organic Hub so Claude Code can read them">☁ Hub sync: <span id="hubStatus">off</span></button>
-      <form id="hubForm" hidden>
-        <p id="hubHelp">Paste your Hub key (Hub → avatar menu → Connect Claude Code → new key). The whole command works too.</p>
-        <input id="hubKey" type="password" placeholder="ohk_…" autocomplete="off" spellcheck="false">
-        <div class="row"><button type="submit" id="hubGo">Connect</button><button type="button" id="hubNow" hidden>Sync now</button><button type="button" id="hubOff" hidden>Disconnect</button></div>
+      <button id="hubBtn" title="Notes sync to the Organic Hub so your Claude Code can read them">☁ Hub sync: <span id="hubStatus">…</span></button>
+      <div id="hubForm" hidden>
         <p id="hubMsg"></p>
-      </form>
+        <div class="row"><button type="button" id="hubLogin" hidden>Sign in to the Hub</button><button type="button" id="hubNow">Sync now</button><button type="button" id="hubOff">Pause</button></div>
+      </div>
     </div>
     <div id="grip" title="Drag to resize · double-click to reset"></div>
   </nav>
