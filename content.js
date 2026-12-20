@@ -288,7 +288,8 @@
       a:hover>[data-outlier-dl]{opacity:1}[data-outlier-dl]:hover{background:#ff3b5c}[data-outlier-dl] svg{width:16px;height:16px}
       [data-outlier-pv]{position:absolute;right:46px;bottom:8px;z-index:4;width:32px;height:32px;border-radius:50%;border:0;
       background:rgba(0,0,0,.65);color:#fff;display:grid;place-items:center;cursor:pointer;opacity:0;transition:opacity .12s}
-      a:hover>[data-outlier-pv]{opacity:1}[data-outlier-pv]:hover{background:#ff3b5c}[data-outlier-pv] svg{width:16px;height:16px}`;
+      a:hover>[data-outlier-pv]{opacity:1}[data-outlier-pv]:hover{background:#ff3b5c}[data-outlier-pv] svg{width:16px;height:16px}
+      main a[href*="/reel/"] span,main a[href*="/p/"] span{white-space:nowrap!important;word-break:normal!important;overflow-wrap:normal!important}`;
     (document.head || document.documentElement).appendChild(st);
   }
   const swallow = (e) => {
