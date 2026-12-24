@@ -91,3 +91,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   saveReel(msg).then(reply, (e) => reply({ ok: false, error: e?.message || 'storage error' }));
   return true;
 });
+
+// ---------- update check ----------
+// Once a day: compare our version with the newest one on GitHub. Newer one out → "NEW" on the toolbar icon.
+const LATEST_URL = 'https://raw.githubusercontent.com/aashish749/insta-burner-extension/main/manifest.json';
+const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+async function checkUpdate() {
+  try {
+    const latest = (await (await fetch(LATEST_URL, { cache: 'no-store' })).json()).version;
+    const mine = chrome.runtime.getManifest().version;
+    const update = latest && newer(latest, mine);
+    await chrome.action.setBadgeText({ text: update ? 'NEW' : '' });
+    if (update) await chrome.action.setBadgeBackgroundColor({ color: '#ff3b5c' });
+    await chrome.action.setTitle({ title: update ? `InstaBurner ${mine}: update ${latest} is out (Hub → Tools shows how)` : `InstaBurner ${mine}` });
+  } catch {}
+}
+chrome.alarms.create('update-check', { periodInMinutes: 24 * 60, delayInMinutes: 1 });
+chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'update-check') checkUpdate(); });
+chrome.runtime.onStartup.addListener(checkUpdate);
+chrome.runtime.onInstalled.addListener(checkUpdate);

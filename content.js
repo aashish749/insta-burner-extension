@@ -16,11 +16,8 @@
 
   const fresh = (user) => ({
     user, profileId: null, items: [], byCode: new Map(),
-    apiOk: false, apiCursor: null, apiMore: false, apiTried: false, apiStalled: false,
-    scanning: false, domEnd: false, autoScanned: false, cols: 3, ratio: 3 / 4,
   });
-  // sorted = the "Sort by popularity" button is on. Off (default) = Instagram's own grid, untouched.
-  const state = { ...fresh(null), sorted: false };
+  const state = fresh(null);
   // Data captured passively from Instagram's own responses (inject.js), kept across navigation.
   const known = new Map();    // username -> numeric id
   const captured = new Map(); // username or id -> Map(code -> raw media)
@@ -296,15 +293,6 @@
   };
   ['click', 'mousedown', 'pointerdown', 'mouseup', 'pointerup'].forEach((t) => document.addEventListener(t, swallow, true));
 
-  // Copy Instagram's grid layout (columns + thumbnail shape) so the sorted grid looks the same.
-  function measureLayout() {
-    const links = [...document.querySelectorAll('main a[href*="/reel/"], main a[href*="/p/"]')];
-    const r0 = links[0]?.getBoundingClientRect();
-    if (!r0 || !r0.width || !r0.height) return;
-    state.cols = Math.min(6, Math.max(2, links.filter((a) => Math.abs(a.getBoundingClientRect().top - r0.top) < 3).length));
-    state.ratio = r0.width / r0.height;
-  }
-
   // Posting order: grid position when we have it, otherwise date.
   const chron = (x) => (Number.isFinite(x.order) ? x.order : 1e6 - (x.ts || 0) / 1e12);
 
@@ -338,80 +326,6 @@
     return res.json();
   }
 
-  async function profileId(username) {
-    if (known.get(username)) return known.get(username);
-    try {
-      const r = await ig(`/api/v1/users/web_profile_info/?username=${encodeURIComponent(username)}`);
-      if (r?.data?.user?.id) return r.data.user.id;
-    } catch (e) { console.debug('[Outlier]', e.message); }
-    try {
-      const r = await ig(`/web/search/topsearch/?context=blended&query=${encodeURIComponent(username)}`);
-      const hit = (r.users || []).map((x) => x.user).find((u) => u?.username?.toLowerCase() === username);
-      if (hit?.pk || hit?.pk_id) return String(hit.pk || hit.pk_id);
-    } catch (e) { console.debug('[Outlier]', e.message); }
-    return null;
-  }
-
-  async function apiPage() {
-    const user = state.user;
-    try {
-      if (!state.profileId) state.profileId = await profileId(user);
-      if (!state.profileId || state.user !== user) return false;
-      const body = { target_user_id: state.profileId, page_size: '12', include_feed_video: 'true' };
-      if (state.apiCursor) body.max_id = state.apiCursor;
-      const r = await ig('/api/v1/clips/user/', body);
-      if (state.user !== user) return false;
-      (r.items || []).forEach((x) => ingestMedia(x.media, true));
-      state.apiOk = true;
-      state.apiCursor = r.paging_info?.max_id || null;
-      state.apiMore = !!(r.paging_info?.more_available && state.apiCursor);
-      scoreAll();
-      return true;
-    } catch (e) {
-      console.debug('[Outlier] API unavailable, using on-page data:', e.message);
-      return false;
-    } finally { state.apiTried = true; }
-  }
-
-  // Keep paging through the creator's reels (12 per request) until Instagram
-  // says there are no more, so analysis covers the whole profile, not just the
-  // first 12. A short pause between requests avoids Instagram rate limits.
-  const MAX_REELS = 600;
-  const PAGE_DELAY_MS = 900;
-  // A failed request is retried with growing pauses (Instagram often rate-limits for a few seconds)
-  // before we give up. If we do give up with reels still missing, state.apiStalled makes the page
-  // fall back to Instagram's own grid, so scrolling still shows every reel.
-  const RETRY_MS = [2000, 5000, 10000, 20000];
-  async function pageWithRetry(user) {
-    for (let i = 0; i <= RETRY_MS.length; i++) {
-      if (state.user !== user || !alive()) return false;
-      if (await apiPage()) return true;
-      if (i < RETRY_MS.length) await sleep(RETRY_MS[i]);
-    }
-    return false;
-  }
-  // Runs only when the "Sort by popularity" button is clicked (never in the background).
-  async function loadAllPages(user) {
-    if (state.scanning) return;
-    state.scanning = true; state.apiStalled = false;
-    render();
-    try {
-      if (!state.apiTried || state.apiMore) {
-        if (!(await pageWithRetry(user))) { if (state.user === user) state.apiStalled = true; return; }
-        render();
-        while (state.user === user && state.apiMore && apiItems().length < MAX_REELS && alive()) {
-          await sleep(PAGE_DELAY_MS);
-          if (!(await pageWithRetry(user))) { if (state.user === user) state.apiStalled = true; break; }
-          render();
-        }
-        if (state.user === user && state.apiMore) state.apiStalled = true; // hit MAX_REELS
-      }
-    } finally {
-      if (state.user === user) state.scanning = false;
-      render();
-    }
-  }
-
   // Passive capture from inject.js.
   window.addEventListener('message', (e) => {
     if (e.source !== window || !e.data?.__outlier || !alive()) return;
@@ -428,7 +342,7 @@
         ingestMedia(raw); mine = true;
       }
     }
-    if (mine) { scoreAll(); render(); }
+    if (mine) scoreAll();
   });
 
   function pullCaptured() {
@@ -436,156 +350,17 @@
     scoreAll();
   }
 
-  // ---------- view model ----------
-  // Only reels that came straight from Instagram's reel list for this profile (exact views, matching thumbnail).
-  const apiItems = () => state.items.filter((x) => x.api);
-  // The sorted grid replaces Instagram's only after the button was clicked AND the whole list has loaded.
-  // While loading (or if nothing came back) Instagram's own grid stays.
-  const customMode = () => state.sorted && !state.scanning && apiItems().length > 0;
-
-  function visible() {
-    const shown = apiItems().sort((a, b) => (b.views || 0) - (a.views || 0));
-    return { shown };
-  }
-
-  // ---------- inline UI ----------
-  const CSS = `
-  :host { display: block; width: 100%; flex-basis: 100%; }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  .wrap { --fg: #0f1419; --mute: #737373; --line: #dbdbdb; --chip: #efefef; --accent: #ff3b5c;
-    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--fg); }
-  .wrap.dark { --fg: #f5f5f5; --mute: #a8a8a8; --line: #363636; --chip: #262626; }
-  .bar { display: flex; justify-content: flex-end; padding: 8px 4px; }
-  .link { background: none; border: 0; font: inherit; color: var(--fg); font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
-  .grid { display: grid; grid-template-columns: repeat(var(--cols, 3), 1fr); gap: 2px; padding-top: 2px; }
-  .grid[hidden], .foot[hidden] { display: none; }
-  .card { position: relative; display: block; aspect-ratio: var(--ratio, .75); overflow: hidden; background: var(--chip); color: #fff; text-decoration: none; }
-  .card img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .card::after { content: ""; position: absolute; inset: 60% 0 0; background: linear-gradient(transparent, rgba(0,0,0,.6)); }
-  .views { position: absolute; left: 12px; bottom: 10px; z-index: 1; font-weight: 700; font-size: 15px; display: flex; align-items: center; gap: 5px; }
-  .views svg { width: 12px; height: 12px; }
-  .sub { position: absolute; right: 12px; bottom: 11px; z-index: 1; font-size: 12px; opacity: .85; }
-  .x { position: absolute; top: 10px; left: 10px; z-index: 1; background: rgba(0,0,0,.6); font-size: 14px; font-weight: 700; padding: 3px 9px; border-radius: 99px; }
-  .x.mid { background: #111; }
-  .x.hot { background: var(--accent); }
-  .dl { position: absolute; right: 8px; bottom: 8px; z-index: 2; width: 32px; height: 32px; border-radius: 50%; border: 0;
-    background: rgba(0,0,0,.65); color: #fff; display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity .12s; }
-  .dl svg { width: 16px; height: 16px; }
-  .card:hover .dl { opacity: 1; }
-  .card:hover .sub { opacity: 0; }
-  .dl:hover, .pv:hover { background: var(--accent); }
-  .pv { position: absolute; right: 46px; bottom: 8px; z-index: 2; width: 32px; height: 32px; border-radius: 50%; border: 0;
-    background: rgba(0,0,0,.65); color: #fff; display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity .12s; }
-  .pv svg { width: 16px; height: 16px; }
-  .card:hover .pv { opacity: 1; }
-  .mode { font: inherit; font-size: 13px; font-weight: 600; color: var(--fg); background: var(--chip); border: 0; border-radius: 8px; padding: 7px 12px; cursor: pointer; white-space: nowrap; }
-  .mode.on { background: var(--accent); color: #fff; }
-  .note { padding: 10px 4px; font-size: 13px; color: var(--mute); border-bottom: 1px solid var(--line); }
-  .note[hidden] { display: none; }
-  .note .link { font-size: 13px; }
-  .foot { padding: 20px 0 28px; text-align: center; color: var(--mute); font-size: 13px; }
-  .more { font: inherit; font-size: 13px; font-weight: 600; color: var(--fg); background: var(--chip); border: 0; border-radius: 8px; padding: 9px 18px; cursor: pointer; }
-  `;
   const ICON = {
     dl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12m0 0l-5-5m5 5l5-5M5 20h14"/></svg>',
     play: '<svg viewBox="0 0 10 10" fill="currentColor"><path d="M1 0l9 5-9 5z"/></svg>',
     pv: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>',
   };
 
-  let host, root, $;
-  function build() {
-    host = document.createElement('div');
-    host.className = 'outlier-ext';
-    root = host.attachShadow({ mode: 'open' });
-    root.innerHTML = `<style>${CSS}</style>
-      <div class="wrap">
-        <div class="bar"><button class="mode" data-a="sort"></button></div>
-        <div class="note" data-k="note" hidden></div>
-        <div class="grid" data-k="grid" hidden></div>
-        <div class="foot" data-k="foot" hidden></div>
-      </div>`;
-    $ = (k) => root.querySelector(`[data-k="${k}"]`);
-
-    root.addEventListener('click', (e) => {
-      const a = e.target.closest('[data-a]')?.dataset.a;
-      if (a === 'sort') {
-        state.sorted = !state.sorted;
-        if (state.sorted) loadAllPages(state.user); else render();
-        scrollTo({ top: Math.min(scrollY, host.getBoundingClientRect().top + scrollY - 80) });
-      }
-      if (a === 'retry') { state.apiMore = true; loadAllPages(state.user); }
-      if (a === 'dl') { e.preventDefault(); e.stopPropagation(); downloadReel(e.target.closest('[data-a]').dataset.code); }
-      if (a === 'pv') { e.preventDefault(); e.stopPropagation(); openPreview(e.target.closest('[data-a]').dataset.code); }
-    });
-  }
-
-  function anchor() {
-    return document.querySelector('main [role="tablist"]') || document.querySelector('main header');
-  }
-
-  function ensureMounted() {
-    host?.remove(); return; // "Sort by popularity" removed (2026-12-20): Instagram's profile page stays exactly as Instagram draws it
-    if (!state.user) { host?.remove(); return; }
-    const a = anchor();
-    if (!a) return;
-    if (!host) build();
-    if (!host.isConnected || host.previousElementSibling !== a) { a.after(host); render(); }
-    const bg = getComputedStyle(document.body).backgroundColor.match(/\d+/g) || [255, 255, 255];
-    root.querySelector('.wrap').classList.toggle('dark', (+bg[0] + +bg[1] + +bg[2]) / 3 < 100);
-  }
-
-  // Instagram's own grid: the branch next to our bar that holds the reel links.
-  function nativeGrid() {
-    if (!host?.isConnected) return null;
-    const link = document.querySelector('main a[href*="/reel/"], main a[href*="/p/"]');
-    if (!link) return null;
-    let el = link;
-    while (el.parentElement && !el.parentElement.contains(host)) el = el.parentElement;
-    return el.contains(host) ? null : el;
-  }
-
-  // Instagram's own profile grid is never touched (no sort, no buttons inside its tiles):
-  // adding nodes inside Instagram's tiles made it show the wrong view count on reused tiles.
+  // Instagram's own profile grid is never touched (no sort, nothing inside its tiles: that made reused tiles
+  // show the wrong view count). This only removes leftovers from older versions.
   function syncNative() {
     document.querySelectorAll('[data-outlier-hidden]').forEach((el) => { const d = el.dataset.outlierHidden; el.style.display = d === 'x' ? '' : d; delete el.dataset.outlierHidden; });
     document.querySelectorAll('main a [data-outlier-dl], main a [data-outlier-pv], [data-outlier-badge]').forEach((b) => b.remove());
-  }
-
-  function render() {
-    if (!root) return;
-    const n = apiItems().length;
-    const btn = root.querySelector('[data-a="sort"]');
-    btn.textContent = !state.sorted ? 'Sort by popularity'
-      : state.scanning ? `Loading all reels… ${n}` : 'Sorted by views  ✕';
-    btn.title = state.sorted ? 'Back to Instagram’s own grid' : 'Show every reel, most views first';
-    btn.classList.toggle('on', state.sorted);
-
-    const note = $('note');
-    note.hidden = !(state.sorted && !state.scanning && state.apiStalled);
-    if (!note.hidden) note.innerHTML = (n
-      ? `Instagram stopped sending reels after ${n}, so only those ${n} are sorted. `
-      : 'Instagram didn’t send the reel list, so Instagram’s own grid is shown. ') +
-      '<button class="link" data-a="retry">Try again</button>';
-
-    const custom = customMode();
-    const grid = $('grid'), foot = $('foot');
-    grid.hidden = !custom; foot.hidden = !custom;
-    if (custom) {
-      const { shown } = visible();
-      grid.style.setProperty('--cols', state.cols);
-      grid.style.setProperty('--ratio', state.ratio);
-      grid.innerHTML = shown.map((x) => {
-        const sub = x.ts ? age(x.ts) : '';
-        const tip = [x.likes != null && `${fmt(x.likes)} likes`, x.comments != null && `${fmt(x.comments)} comments`, x.caption].filter(Boolean).join(' · ');
-        return `<a class="card" href="${esc(x.url)}" title="${esc(tip)}">
-          ${x.thumb ? `<img src="${esc(x.thumb)}" loading="lazy" alt="">` : ''}
-          <span class="views">${ICON.play}${fmt(x.views)}</span>${sub ? `<span class="sub">${sub}</span>` : ''}
-          <button class="pv" data-a="pv" data-code="${esc(x.code)}" title="Preview (no need to leave the page)">${ICON.pv}</button>
-          <button class="dl" data-a="dl" data-code="${esc(x.code)}" title="Download reel">${ICON.dl}</button></a>`;
-      }).join('');
-      foot.textContent = `${shown.length} reels · most views first`;
-    }
-    syncNative();
   }
 
   // ---------- 🔊 always sound on ----------
@@ -848,7 +623,6 @@
 
   // The reels in the order you see them on screen, so ←/→ walks the grid.
   function previewList() {
-    if (customMode()) return visible().shown.map((x) => x.code);
     return [...new Set([...document.querySelectorAll('main a[href*="/reel/"]')].map((a) => codeOf(a.getAttribute('href'))).filter(Boolean))];
   }
 
@@ -1195,13 +969,12 @@
   function onRoute() {
     const u = profileFromPath();
     if (u === state.user) return;
-    Object.assign(state, fresh(u), { sorted: false }); // every profile opens on Instagram's own grid
+    Object.assign(state, fresh(u));
     document.querySelectorAll('[data-outlier-badge]').forEach((b) => b.remove());
     if (u) {
       pullCaptured();
       window.postMessage({ __outlierRescan: 1 }, location.origin);
     }
-    render();
   }
 
   // ---------- keyword search (mobile-style) ----------
@@ -1253,7 +1026,6 @@
     document.removeEventListener('focusout', onKwBlur, true);
     kwPill?.remove();
     clearInterval(tick);
-    host?.remove();
     clipBtn?.remove();
     shotBtn?.remove();
     musicBtn?.remove();
@@ -1275,7 +1047,6 @@
     onRoute();
     placeClip();
     unmuteAll();
-    ensureMounted();
     syncNative();
   }, 700);
   onRoute();

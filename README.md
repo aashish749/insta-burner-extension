@@ -10,6 +10,12 @@ Instagram helper: download, preview, music and notes. Profile pages are left exa
 4. Click **Load unpacked** and pick the unzipped folder.
 5. Open any Instagram profile and hover a reel for preview + download.
 
+## Update
+
+- A red **NEW** on the extension icon = a newer version is out. The Hub shows it too: profile menu → **Tools** → *InstaBurner*.
+- Update: download the ZIP again, drag the new files into your **old** folder (Replace), then `chrome://extensions` → ↻ reload.
+  Same folder = your notes stay.
+
 ## Music extractor 🎵
 
 - **On any reel you're watching:** click the 🎵 button (under the ✂ trim button) to download its music.
