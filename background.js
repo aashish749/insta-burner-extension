@@ -116,18 +116,18 @@ chrome.runtime.onInstalled.addListener(checkUpdate);
 // those changes here (plan-pull) and the open notes page applies them (or we do, when no notes page is open).
 const ACTIVE = ['scheduled', 'sent', 'needs_you'];
 
-async function planFetch(init) {
+async function planFetch(init, query = '') {
   const { key, url } = await hubSettings();
   const headers = { 'Content-Type': 'application/json' };
   if (key) headers.Authorization = 'Bearer ' + key;
-  const res = await fetch(url + '/api/extension/plan', { ...init, headers, credentials: 'include' });
+  const res = await fetch(url + '/api/extension/plan' + query, { ...init, headers, credentials: 'include' });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.error || `Hub answered ${res.status}`);
   return body;
 }
 
 async function planPull() {
-  const r = await planFetch({ method: 'GET' });
+  const r = await planFetch({ method: 'GET' }, '?v=' + chrome.runtime.getManifest().version);
   await chrome.storage.local.set({ planTasks: r.tasks || [], planPulledAt: Date.now() });
   return { ok: true, ops: r.ops || [], tasks: r.tasks || [] };
 }
