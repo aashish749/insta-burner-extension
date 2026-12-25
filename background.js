@@ -173,7 +173,7 @@ async function applyOpsInDb(ops) {
   const db = await openDb();
   try {
     for (const [id, list] of byNote) {
-      const n = await wait(db.transaction('notes').objectStore('notes').get(id));
+      const n = (await wait(db.transaction('notes').objectStore('notes').get(id))) || planNewNote(id, list);
       if (!n || !applyPlanOps(n.lines, list)) continue;
       n.updated = Date.now();
       await new Promise((ok, bad) => { const tx = db.transaction('notes', 'readwrite'); tx.objectStore('notes').put(n); tx.oncomplete = ok; tx.onerror = tx.onabort = () => bad(tx.error); });
@@ -190,12 +190,11 @@ async function notesPageOpen() {
   } catch { return false; }
 }
 
-// Every 3 min while a job is open: collect Claude's changes (the notes page does this itself while it's open).
+// Every 3 min: collect Claude's changes (ticks, its own notes); the notes page does this itself while it's open.
 chrome.alarms.create('plan-pull', { periodInMinutes: 3 });
 chrome.alarms.onAlarm.addListener(async (a) => {
   if (a.name !== 'plan-pull') return;
-  const { planTasks = [] } = await chrome.storage.local.get('planTasks');
-  if (!planTasks.some((t) => ACTIVE.includes(t.status)) || (await notesPageOpen())) return;
+  if (await notesPageOpen()) return; // the open notes page collects them itself
   try {
     const { ops } = await planPull();
     if (ops.length) { await applyOpsInDb(ops); await planAck(ops.map((o) => o.id)); }

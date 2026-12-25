@@ -51,6 +51,12 @@ Notes & plan for the Organic Hub (send to-dos to Claude), plus the Instagram hel
 - Links in notes are clickable. 🎤 in the header writes what you say where the cursor is (English, Nepali or mixed).
   The first time, a tab asks you to allow the microphone.
 
+## Claude's space 🔒
+
+- A note **Claude Work** and the folders **Claude Work** and **Claude** are always there and can't be deleted or renamed.
+- Claude writes its plan there as to-dos for every multi-step job, ticks them off while it works, and marks
+  ⏳ waiting on something / ❓ needs your decision. Bigger projects get their own note in those folders.
+
 ## Hub sync ☁ (Claude Code reads your notes)
 
 Nothing to set up: if you're signed in to **organichub.agency** in this browser, your notes sync by themselves

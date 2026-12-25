@@ -38,22 +38,23 @@
         render(); changed();
         if (s && document.activeElement === ed && before !== JSON.stringify(lines)) caret(...s.a);
       } else {
-        const n = await wait(store('notes').get(id));
-        if (n && applyPlanOps(n.lines, list)) { n.updated = Date.now(); await write('notes', (st) => st.put(n)); bus.postMessage({ id }); }
+        const n = (await wait(store('notes').get(id))) || planNewNote(id, list);
+        if (n && applyPlanOps(n.lines, list)) { n.updated = Date.now(); await write('notes', (st) => st.put(n)); bus.postMessage({ id }); drawList(); }
       }
     }
     await send({ type: 'plan-ack', ids: ops.map((o) => o.id) });
   }
 
-  let pulling = false, pullT = 0;
+  let pulling = false, pullT = 0, lastOpsAt = 0;
   async function pull() {
     clearTimeout(pullT);
     if (document.visibilityState === 'visible' && !pulling) {
       pulling = true;
-      try { const r = await send({ type: 'plan-pull' }); if (r?.ok) await applyOps(r.ops); } catch {} finally { pulling = false; }
+      try { const r = await send({ type: 'plan-pull' }); if (r?.ok) { if (r.ops?.length) lastOpsAt = Date.now(); await applyOps(r.ops); } } catch {} finally { pulling = false; }
     }
-    // a job running → check every 45 s while you look at the notes; otherwise every 5 min
-    pullT = setTimeout(pull, tasks.some((t) => ACTIVE.includes(t.status)) ? 45_000 : 300_000);
+    // Claude working (a job open, or it wrote something in the last 10 min) → every 30 s while you look; otherwise every 2 min
+    const busy = tasks.some((t) => ACTIVE.includes(t.status)) || Date.now() - lastOpsAt < 600_000;
+    pullT = setTimeout(pull, busy ? 30_000 : 120_000);
   }
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pull(); });
   setTimeout(pull, 1500);

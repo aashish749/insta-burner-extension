@@ -163,3 +163,6 @@ main { min-height: calc(100% - 52px); display: flex; flex-direction: column; pad
 #mic { position: relative; }
 #mic.busy, #plan .mic.busy { opacity: .45; animation: pulse 1s infinite alternate; }
 @keyframes pulse { to { opacity: 1; } }
+
+/* Claude's space: locked note + folders (a small lock instead of delete) */
+.row.locked .open span::after { content: " 🔒"; font-size: 10px; opacity: .55; }

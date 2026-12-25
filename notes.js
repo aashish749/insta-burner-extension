@@ -230,6 +230,7 @@ function noteRow(n, folderId) {
   el.draggable = true;
   el.ondragstart = (e) => e.dataTransfer.setData('x-outlier/note', n.id);
   dropInto(el, folderId);
+  if (isLocked(n)) { el.classList.add('locked'); el.title = 'Claude’s space: can’t be deleted'; return el; }
   el.append(bin(el, 'Delete note', async () => {
     if (n.id === note?.id) { dirty = false; clearTimeout(saveT); }
     await write('notes', (s) => s.delete(n.id));
@@ -246,6 +247,11 @@ function folderRow(f, count) {
   el.firstChild.ariaExpanded = String(isOpen);
   if (count) el.firstChild.append(Object.assign(document.createElement('small'), { textContent: count }));
   dropInto(el, f.id);
+  if (isLocked(f)) { // Claude's folders: new notes yes, rename / delete no
+    el.classList.add('locked'); el.title = 'Claude’s space: can’t be deleted';
+    el.append(act('+', 'New note in this folder', () => newNote(f.id)));
+    return el;
+  }
   el.append(
     act('+', 'New note in this folder', () => newNote(f.id)),
     act(ICONS.pen, 'Rename folder', () => nameFolder(f, el)),
@@ -300,6 +306,7 @@ function load(n) {
   note = n; dirty = false; clearTimeout(saveT);
   lines = n.lines; undo = []; redo = []; lastMark = 0;
   titleEl.value = n.title;
+  titleEl.readOnly = isLocked(n); // the Claude Work note keeps its name
   localStorage.lastNote = n.id;
   closeMenu(); render(); fillWhere();
 }
