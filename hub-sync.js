@@ -43,8 +43,10 @@ function hashOf(s) { // small, fast string hash (FNV-1a), enough to spot changed
 let syncT = 0, running = null, again = false;
 
 async function hubSettings() {
-  const s = await chrome.storage.local.get(['hubKey', 'hubUrl', 'hubState', 'hubOff']);
-  return { off: !!s.hubOff, key: s.hubKey || '', url: (s.hubUrl || HUB_DEFAULT).replace(/\/+$/, ''), state: s.hubState || {} };
+  const s = await chrome.storage.local.get(['hubKey', 'hubUrl', 'hubState', 'hubOff', 'hubInstall']);
+  let install = s.hubInstall;
+  if (!install) { install = crypto.randomUUID(); await chrome.storage.local.set({ hubInstall: install }); } // this browser's id
+  return { off: !!s.hubOff, key: s.hubKey || '', url: (s.hubUrl || HUB_DEFAULT).replace(/\/+$/, ''), state: s.hubState || {}, install };
 }
 
 async function hubFetch(url, key, init = {}) {
@@ -69,7 +71,7 @@ async function readAllNotes() {
 async function hubSync(full = false) {
   if (running) { again = true; return running; }
   running = (async () => {
-    const { off, key, url, state } = await hubSettings();
+    const { off, key, url, state, install } = await hubSettings();
     if (off) return { ok: false, error: 'Paused' };
     try {
       // All the checking happens here in the browser; the Hub only hears from us when a note really changed.
@@ -105,7 +107,8 @@ async function hubSync(full = false) {
       let me = {};
       for (let b = 0; b < batches.length; b++) {
         const last = b === batches.length - 1; // the id list (for deletions) only when something was deleted, after the upserts
-        me = await hubFetch(url, key, { method: 'POST', body: JSON.stringify({ notes: batches[b], keep: last && (gone || full) ? keep : undefined }) });
+        // source: the Hub only removes notes this browser sent (Chrome + Brave of the same person both sync)
+        me = await hubFetch(url, key, { method: 'POST', body: JSON.stringify({ notes: batches[b], keep: last && (gone || full) ? keep : undefined, source: install }) });
       }
       if (me.name && state.user && me.name !== state.user && !full) { // someone else signed in to the Hub here → give them everything
         await chrome.storage.local.set({ hubState: { user: me.name } }); // no hashes → the next run sends everything
