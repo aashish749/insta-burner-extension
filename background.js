@@ -1,4 +1,4 @@
-importScripts('db.js', 'hub-sync.js');
+importScripts('db.js', 'hub-sync.js', 'plan-sync.js');
 
 const IG = 'https://www.instagram.com/';
 
@@ -103,10 +103,115 @@ async function checkUpdate() {
     const update = latest && newer(latest, mine);
     await chrome.action.setBadgeText({ text: update ? 'NEW' : '' });
     if (update) await chrome.action.setBadgeBackgroundColor({ color: '#ff3b5c' });
-    await chrome.action.setTitle({ title: update ? `InstaBurner ${mine}: update ${latest} is out (Hub → Tools shows how)` : `InstaBurner ${mine}` });
+    await chrome.action.setTitle({ title: update ? `Organic Hub extension ${mine}: update ${latest} is out (the Hub shows how)` : `Organic Hub extension ${mine}` });
   } catch {}
 }
 chrome.alarms.create('update-check', { periodInMinutes: 24 * 60, delayInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((a) => { if (a.name === 'update-check') checkUpdate(); });
 chrome.runtime.onStartup.addListener(checkUpdate);
 chrome.runtime.onInstalled.addListener(checkUpdate);
+
+// ---------- plan: "Send to Claude" on a to-do → a chat in the Hub's Claude panel ----------
+// The Hub keeps the job (now or at a set time); Claude ticks the to-dos back (MCP update_plan_todo), we collect
+// those changes here (plan-pull) and the open notes page applies them (or we do, when no notes page is open).
+const ACTIVE = ['scheduled', 'sent', 'needs_you'];
+
+async function planFetch(init) {
+  const { key, url } = await hubSettings();
+  const headers = { 'Content-Type': 'application/json' };
+  if (key) headers.Authorization = 'Bearer ' + key;
+  const res = await fetch(url + '/api/extension/plan', { ...init, headers, credentials: 'include' });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `Hub answered ${res.status}`);
+  return body;
+}
+
+async function planPull() {
+  const r = await planFetch({ method: 'GET' });
+  await chrome.storage.local.set({ planTasks: r.tasks || [], planPulledAt: Date.now() });
+  return { ok: true, ops: r.ops || [], tasks: r.tasks || [] };
+}
+
+async function planAck(ids) {
+  if (ids?.length) await planFetch({ method: 'POST', body: JSON.stringify({ action: 'ack', ids }) });
+  return { ok: true };
+}
+
+/** Focus an open Hub tab and open the chat in its Claude panel, or open the Hub on it. */
+async function openHubChat(chatId) {
+  const { url } = await hubSettings();
+  const [tab] = await chrome.tabs.query({ url: url + '/*' });
+  if (tab?.id) {
+    await chrome.tabs.update(tab.id, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true });
+    try { await chrome.tabs.sendMessage(tab.id, { type: 'open-chat', chatId }); return; } catch {} // page from before an update: open a fresh one
+  }
+  await chrome.tabs.create({ url: `${url}/?claudeChat=${encodeURIComponent(chatId)}` });
+}
+
+async function planSend({ noteId, todoId, brief, runAt }) {
+  const { off } = await hubSettings();
+  if (off) return { ok: false, error: 'Hub sync is paused (bottom of the sidebar). Turn it on first.' };
+  await hubSync(); await hubSync(); // the second run catches an edit made while the first was sending
+  const r = await planFetch({ method: 'POST', body: JSON.stringify({ action: 'send', noteId, todoId, brief: brief || '', runAt: runAt || null }) });
+  if (r.error) return { ok: false, error: r.error };
+  if (r.task?.chatId && r.task.status === 'sent') openHubChat(r.task.chatId).catch(() => {});
+  planPull().catch(() => {});
+  return { ok: true, task: r.task };
+}
+
+async function planCancel({ noteId, todoId }) {
+  await planFetch({ method: 'POST', body: JSON.stringify({ action: 'cancel', noteId, todoId }) });
+  await planPull().catch(() => {});
+  return { ok: true };
+}
+
+/** Changes for notes when no notes page is open: write them straight into the database. */
+async function applyOpsInDb(ops) {
+  const byNote = new Map();
+  for (const o of ops) byNote.set(o.noteId, [...(byNote.get(o.noteId) || []), { ...o.op, opId: o.id }]);
+  const db = await openDb();
+  try {
+    for (const [id, list] of byNote) {
+      const n = await wait(db.transaction('notes').objectStore('notes').get(id));
+      if (!n || !applyPlanOps(n.lines, list)) continue;
+      n.updated = Date.now();
+      await new Promise((ok, bad) => { const tx = db.transaction('notes', 'readwrite'); tx.objectStore('notes').put(n); tx.oncomplete = ok; tx.onerror = tx.onabort = () => bad(tx.error); });
+      const bus = new BroadcastChannel('outlier-notes'); bus.postMessage({ id }); bus.close();
+    }
+  } finally { db.close(); }
+  hubSyncSoon();
+}
+
+async function notesPageOpen() {
+  try {
+    const ctx = await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL', 'TAB', 'POPUP'] });
+    return ctx.some((c) => (c.documentUrl || '').includes('/notes.html'));
+  } catch { return false; }
+}
+
+// Every 3 min while a job is open: collect Claude's changes (the notes page does this itself while it's open).
+chrome.alarms.create('plan-pull', { periodInMinutes: 3 });
+chrome.alarms.onAlarm.addListener(async (a) => {
+  if (a.name !== 'plan-pull') return;
+  const { planTasks = [] } = await chrome.storage.local.get('planTasks');
+  if (!planTasks.some((t) => ACTIVE.includes(t.status)) || (await notesPageOpen())) return;
+  try {
+    const { ops } = await planPull();
+    if (ops.length) { await applyOpsInDb(ops); await planAck(ops.map((o) => o.id)); }
+  } catch {}
+});
+
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  const run = (p) => { p.then(reply, (e) => reply({ ok: false, error: e?.message || String(e) })); return true; };
+  switch (msg?.type) {
+    case 'plan-pull': return run(planPull());
+    case 'plan-ack': return run(planAck(msg.ids));
+    case 'plan-send': return run(planSend(msg));
+    case 'plan-cancel': return run(planCancel(msg));
+    case 'plan-open-chat': return run(openHubChat(msg.chatId).then(() => ({ ok: true })));
+    case 'reload-self': // the Hub's "Reload extension" button after an update (only from the Hub page)
+      if (sender.origin === HUB_DEFAULT || (sender.url || '').startsWith(HUB_DEFAULT + '/')) setTimeout(() => chrome.runtime.reload(), 100);
+      return;
+  }
+});

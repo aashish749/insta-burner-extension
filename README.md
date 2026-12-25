@@ -1,6 +1,6 @@
-# Outlier — Reel Analytics (Chrome extension)
+# Organic Hub Extension (Chrome)
 
-Instagram helper: download, preview, music and notes. Profile pages are left exactly as Instagram draws them (no sort button, nothing added inside the grid tiles; hover a reel for the preview + download buttons).
+Notes & plan for the Organic Hub (send to-dos to Claude), plus the Instagram helper: download, preview, music. (Was called InstaBurner / Outlier.) Profile pages are left exactly as Instagram draws them (no sort button, nothing added inside the grid tiles; hover a reel for the preview + download buttons).
 
 ## Install
 
@@ -12,9 +12,11 @@ Instagram helper: download, preview, music and notes. Profile pages are left exa
 
 ## Update
 
-- A red **NEW** on the extension icon = a newer version is out. The Hub shows it too: profile menu → **Tools** → *InstaBurner*.
-- Update: download the ZIP again, drag the new files into your **old** folder (Replace), then `chrome://extensions` → ↻ reload.
-  Same folder = your notes stay.
+- A red **NEW** on the extension icon = a newer version is out. The Hub shows a bar at the top too.
+- Mac: paste this in Terminal, then click **Reload extension** in the Hub (or `chrome://extensions` → ↻):
+  `curl -fsSL https://organichub.agency/extension-update.sh | bash`
+  It finds the folder your browser loads the extension from and puts the new files in it. Your notes stay.
+- Windows: download the ZIP again, drag the new files into your **old** folder (Replace), then `chrome://extensions` → ↻ reload.
 
 ## Music extractor 🎵
 
@@ -37,6 +39,17 @@ Instagram helper: download, preview, music and notes. Profile pages are left exa
 - Type `/` for blocks: text, headings 1–3, to-do, bulleted and numbered lists, callout, accordion, image, gallery, divider.
 - Images can also be pasted or dropped in.
 - Notes save automatically on this computer. Removing the extension deletes them (unless they're synced to the Hub).
+
+## Plan → Claude 📋
+
+- To-dos can have sub-to-dos: **Tab** makes a to-do a sub-to-do of the one above, **Shift+Tab** moves it back out.
+- Hover a to-do → **↗ Send to Claude**. Write (or speak 🎤) the details: what exactly, links, "done when…".
+  - **Run now:** the chat opens in the Hub's Claude panel.
+  - **Schedule:** pick a time; your Mac starts it by itself then (Coffee ☕ keeps it awake until then).
+- Claude ticks the sub-tasks off in your note while it works, adds sub-tasks it finds, and leaves a "↳ done: …" line or a question.
+- Badges on the to-do: ⏰ time · ● Claude on it · ? needs you · ✓ done.
+- Links in notes are clickable. 🎤 in the header writes what you say where the cursor is (English, Nepali or mixed).
+  The first time, a tab asks you to allow the microphone.
 
 ## Hub sync ☁ (Claude Code reads your notes)
 

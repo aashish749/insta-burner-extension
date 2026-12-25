@@ -1,5 +1,6 @@
 // Notes. A note is a flat list of lines: { t: type, x: text, c: checked, shut: accordion closed,
-// in: inside the accordion above, imgs: [image ids], url: link of a saved reel }. The browser only handles plain typing;
+// in: inside the accordion above, imgs: [image ids], url: link of a saved reel, d: indent (sub-to-dos, Tab / Shift+Tab),
+// id: a to-do's stable id (the Hub and Claude refer to it), b: its brief for Claude, op: added by Claude (Hub op id) }. The browser only handles plain typing;
 // everything that adds, removes or joins lines goes through the model below and re-renders.
 
 const $ = (id) => document.getElementById(id);
@@ -26,6 +27,8 @@ const isMedia = (l) => l.t === 'img' || l.t === 'gal' || l.t === 'hr' || l.t ===
 const isList = (l) => l.t === 'todo' || l.t === 'bullet' || l.t === 'num';
 const len = (l) => (isMedia(l) ? 1 : l.x.length);
 const line = (t = 'text', x = '', inside = 0) => ({ t, x, in: inside });
+const sib = (l, x) => ({ ...line(isList(l) ? l.t : 'text', x, inner(l)), ...(l.d ? { d: l.d } : {}) }); // next line keeps the indent
+const MAX_D = 4;
 
 // ---------- storage (IndexedDB, this computer only) ----------
 let db;
@@ -396,15 +399,19 @@ function placeholder(el, l) {
   if (!isMedia(l) && !l.x) el.dataset.ph = l.t === 'text' && l.in ? 'Inside the accordion' : PH[l.t];
   else delete el.dataset.ph;
 }
+let newIds = false;
 function tidy() {
   let open = false;
+  const ids = new Set();
   for (const l of lines) {
     if (l.t === 'acc') { l.in = 0; open = true; } else if (!l.in) open = false; else if (!open) l.in = 0;
+    if (l.t === 'todo') { if (!l.id || ids.has(l.id)) { l.id = shortId(); newIds = true; } ids.add(l.id); }
   }
   if (!lines.length || isMedia(lines.at(-1))) lines.push(line()); // always somewhere to type
 }
 function render() {
   tidy();
+  if (newIds) { newIds = false; if (note) changed(); } // stable ids for to-dos (saved with the note)
   // Reuse image elements so they don't flicker on every Enter.
   const old = new Map();
   for (const el of ed.children) if (el.dataset.key) old.set(el.dataset.key, el);
@@ -418,10 +425,11 @@ function render() {
       el.dataset.key = key;
     } else {
       el = document.createElement('div');
-      if (l.x) el.append(l.x);
+      if (l.x) withLinks(el, l.x);
       if (!l.x || l.x.endsWith('\n')) el.append(document.createElement('br'));
     }
     el.className = 'ln'; el.dataset.t = l.t;
+    if (l.d) el.dataset.d = l.d; else delete el.dataset.d;
     if (l.t === 'acc') shut = !!l.shut; else if (!l.in) shut = false;
     if (l.in) { el.dataset.in = 1; el.classList.toggle('gone', shut); } else delete el.dataset.in;
     if (l.t === 'todo' && l.c) el.dataset.c = 1;
@@ -436,6 +444,38 @@ function render() {
   for (const el of [...ed.children]) if (!keep.has(el)) el.remove();
   let at = ed.firstChild;
   for (const el of next) if (el === at) at = at.nextSibling; else ed.insertBefore(el, at);
+  paintBadges();
+}
+
+// Links in text are real links: a click opens them in a new tab (the text stays plain text in the note).
+const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"']+[^\s<>"'.,;:!?)\]}]/gi;
+function withLinks(el, x) {
+  let at = 0;
+  for (const m of x.matchAll(URL_RE)) {
+    if (m.index > at) el.append(x.slice(at, m.index));
+    const a = document.createElement('a');
+    a.className = 'lnk'; a.textContent = m[0]; a.href = /^www\./i.test(m[0]) ? 'https://' + m[0] : m[0];
+    a.target = '_blank'; a.rel = 'noopener';
+    el.append(a);
+    at = m.index + m[0].length;
+  }
+  if (at < x.length) el.append(x.slice(at));
+}
+
+// A to-do's job from the Hub ("Send to Claude"): a small badge after its text (CSS ::after, not part of the text).
+let planInfo = new Map(); // to-do id → { status, runAt, chatId, lastNote } for the open note (plan-ui.js fills it)
+function badgeText(j) {
+  if (j.status === 'scheduled' && j.runAt) {
+    const d = new Date(j.runAt), today = d.toDateString() === new Date().toDateString();
+    return '⏰ ' + (today ? '' : d.toLocaleDateString([], { weekday: 'short' }) + ' ') + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  return { sent: '● Claude on it', needs_you: '? needs you', done: '✓ Claude done' }[j.status] || '';
+}
+function paintBadges() {
+  [...ed.children].forEach((el, i) => {
+    const l = lines[i], j = l?.t === 'todo' && l.id && planInfo.get(l.id), b = j ? badgeText(j) : '';
+    if (b) { el.dataset.badge = b; el.dataset.job = j.status; } else { delete el.dataset.badge; delete el.dataset.job; }
+  });
 }
 
 // ---------- caret & selection: positions are [line, offset]; an image/divider has length 1 ----------
@@ -463,15 +503,28 @@ function sel() {
   const s = getSelection();
   return s.rangeCount && ed.contains(s.anchorNode) ? span(s.getRangeAt(0)) : null;
 }
+function textAt(el, o) { // [text node, offset] for character offset o in a line (links make several text nodes)
+  const nodes = [], w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let n; (n = w.nextNode());) nodes.push(n);
+  const inLink = (n) => !!n.parentNode.closest?.('a');
+  for (let k = 0; k < nodes.length; k++) {
+    const n = nodes[k];
+    if (o < n.length) return [n, o];
+    if (o === n.length) { // on the border of two nodes: stay out of links, so typing doesn't grow a link
+      const next = nodes[k + 1];
+      return next && inLink(n) && !inLink(next) ? [next, 0] : [n, o];
+    }
+    o -= n.length;
+  }
+  const last = nodes.at(-1);
+  return last ? [last, last.length] : [el, 0];
+}
 function caret(i, o) {
   const el = ed.children[i], r = document.createRange();
   if (!el) return;
   ed.focus({ preventScroll: true });
   if (isMedia(lines[i])) r.selectNode(el);
-  else {
-    const t = el.firstChild?.nodeType === 3 ? el.firstChild : null;
-    r.setStart(t || el, t ? Math.min(o, t.length) : 0);
-  }
+  else r.setStart(...textAt(el, o));
   const s = getSelection();
   s.removeAllRanges(); s.addRange(r);
   el.scrollIntoView({ block: 'nearest' });
@@ -531,7 +584,7 @@ function insert(s, text) {
   const parts = text.replace(/\r\n?/g, '\n').split('\n'), l = lines[i], rest = l.x.slice(o);
   l.x = l.x.slice(0, o) + parts[0];
   if (parts.length === 1) { l.x += rest; return commit(i, o + text.length); }
-  const add = parts.slice(1).map((x) => line(isList(l) ? l.t : 'text', x, inner(l)));
+  const add = parts.slice(1).map((x) => sib(l, x));
   const end = add.at(-1).x.length, k = after(i);
   add.at(-1).x += rest;
   lines.splice(k, 0, ...add);
@@ -540,16 +593,18 @@ function insert(s, text) {
 function enter(s) {
   const [i, o] = s.empty ? s.a : cut(s, true), l = lines[i];
   if (isMedia(l)) { lines.splice(i + 1, 0, line('text', '', l.in)); return commit(i + 1, 0); }
+  if (!l.x && l.d) { l.d--; if (!l.d) delete l.d; return commit(i, 0); } // empty sub-to-do: step out one level
   if (!l.x && l.t !== 'text' && l.t !== 'acc') { l.t = 'text'; return commit(i, 0); }
   if (!l.x && l.in && !lines[i + 1]?.in) { l.in = 0; return commit(i, 0); } // leave the accordion
-  if (!o && l.x) { lines.splice(i, 0, line(isList(l) ? l.t : 'text', '', l.in)); return commit(i + 1, 0); }
+  if (!o && l.x) { lines.splice(i, 0, { ...line(isList(l) ? l.t : 'text', '', l.in), ...(l.d ? { d: l.d } : {}) }); return commit(i + 1, 0); }
   const k = after(i);
-  lines.splice(k, 0, line(isList(l) ? l.t : 'text', l.x.slice(o), inner(l)));
+  lines.splice(k, 0, sib(l, l.x.slice(o)));
   l.x = l.x.slice(0, o);
   commit(k, 0);
 }
 function joinBack(i) { // Backspace at the start of line i
   const l = lines[i], p = lines[i - 1];
+  if (l.d && isList(l)) { l.d--; if (!l.d) delete l.d; return commit(i, 0); } // sub-to-do: step out one level first
   if (l.t !== 'text') { l.t = 'text'; return commit(i, 0); }
   if (l.in && !lines[i + 1]?.in) { l.in = 0; return commit(i, 0); }
   if (!p) return;
@@ -632,12 +687,32 @@ ed.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); return menu.children[picked].click(); }
     if (e.key === 'Escape') { e.preventDefault(); return closeMenu(); }
   }
+  if (e.key === 'Tab' && !e.metaKey && !e.ctrlKey && !e.altKey && indent(e.shiftKey ? -1 : 1)) return e.preventDefault();
   const k = e.key.toLowerCase();
   if ((e.metaKey || e.ctrlKey) && !e.altKey && (k === 'z' || k === 'y')) {
     e.preventDefault();
     if (k === 'y' || e.shiftKey) travel(redo, undo); else travel(undo, redo);
   }
 });
+
+// Tab: make the list line(s) a sub-item of the one above (to-do → sub-to-do). Shift+Tab: one level out.
+function indent(dir) {
+  const s = sel();
+  if (!s) return false;
+  const rows = [];
+  for (let i = s.a[0]; i <= s.b[0]; i++) if (isList(lines[i]) || lines[i].d) rows.push(i);
+  if (!rows.length) return false;
+  mark();
+  for (const i of rows) {
+    const l = lines[i], cur = l.d || 0, p = lines[i - 1];
+    const max = p && (isList(p) || p.d) ? Math.min(MAX_D, (p.d || 0) + 1) : 0; // never deeper than one below the line above
+    const d = dir < 0 ? Math.max(0, cur - 1) : Math.max(cur, Math.min(cur + 1, max));
+    if (d) l.d = d; else delete l.d;
+  }
+  render(); changed();
+  caret(...s.a);
+  return true;
+}
 
 // ---------- clicks ----------
 const indexOf = (target) => [...ed.children].indexOf(target.closest?.('.ln'));
@@ -656,6 +731,12 @@ ed.addEventListener('mousedown', (e) => {
   if (s && document.activeElement === ed) caret(...(ed.children[s.a[0]].classList.contains('gone') ? [i, l.x.length] : s.a));
 });
 ed.addEventListener('click', (e) => {
+  const a = e.target.closest?.('a.lnk');
+  if (a) { // a link in the text: open it (unless text is being selected)
+    e.preventDefault();
+    if (getSelection().isCollapsed) chrome.tabs.create({ url: a.href }).catch(() => open(a.href, '_blank', 'noopener'));
+    return;
+  }
   const i = indexOf(e.target), l = lines[i], p = e.target.closest('.pic');
   if (!l) return;
   if (e.target.closest('.more')) return chooseFiles(true, (ids) => {
@@ -704,6 +785,7 @@ function parseLines(json) {
   try {
     return JSON.parse(json).filter((l) => TYPES.has(l?.t)).map((l) => ({
       ...line(l.t, String(l.x ?? ''), l.in ? 1 : 0), c: l.c ? 1 : 0, shut: l.shut ? 1 : 0,
+      ...(l.d > 0 ? { d: Math.min(MAX_D, Math.floor(l.d)) } : {}),
       ...(l.t === 'reel' ? { url: String(l.url) } : {}),
       ...(l.t === 'img' || l.t === 'gal' || l.t === 'reel' ? { imgs: (Array.isArray(l.imgs) ? l.imgs : []).map(String) } : {}),
     })).filter((l) => (!l.imgs || l.imgs.length) && (l.t !== 'reel' || l.url.startsWith('https://www.instagram.com/')));

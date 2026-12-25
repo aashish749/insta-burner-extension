@@ -1,6 +1,6 @@
 // Hub sync: pushes notes (text + reel links, not images/videos) to the Organic Hub as whoever is signed in to
 // the Hub in this browser (their login cookie; no key needed), so their Claude Code can read them
-// (MCP tools list/search/read_extension_note). Runs in background.js. On by default; "Pause" turns it off.
+// (MCP tools list/search/read_extension_note, update_plan_todo). Runs in background.js. On by default; "Pause" turns it off.
 // chrome.storage.local: hubOff, hubKey (optional), hubUrl, hubState { hashes, at, error, signedOut, name, count, user }.
 
 const HUB_DEFAULT = 'https://organichub.agency';
@@ -11,7 +11,7 @@ function noteMarkdown(n) {
   const out = [];
   let num = 0;
   for (const l of n.lines || []) {
-    const pad = l.in ? '  ' : '';
+    const pad = (l.in ? '  ' : '') + '  '.repeat(l.d || 0);
     const x = l.x || '';
     num = l.t === 'num' ? num + 1 : 0;
     switch (l.t) {
@@ -87,9 +87,10 @@ async function hubSync(full = false) {
           markdown: noteMarkdown(n),
           links: (n.lines || []).filter((l) => l.t === 'reel' && l.url).map((l) => l.url),
           images: (n.lines || []).reduce((s, l) => s + (l.imgs || []).length, 0),
+          todos: noteTodos(n),
           updated: n.updated || Date.now(),
         };
-        const h = hashOf(JSON.stringify([item.title, item.folder, item.markdown, item.links, item.images]));
+        const h = hashOf(JSON.stringify([item.title, item.folder, item.markdown, item.links, item.images, item.todos]));
         hashes[n.id] = h;
         if (old[n.id] !== h) changed.push(item);
       }

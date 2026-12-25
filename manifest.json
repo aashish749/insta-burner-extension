@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Outlier — Reel Analytics",
-  "version": "1.4.2",
-  "description": "Instagram helper: download, preview, music, notes.",
+  "name": "Organic Hub Extension",
+  "version": "1.5.0",
+  "description": "Organic Hub: notes & plan (send to-dos to Claude), Instagram download, preview, music.",
   "permissions": [
     "storage",
     "scripting",
@@ -20,7 +20,7 @@
     "https://raw.githubusercontent.com/*"
   ],
   "action": {
-    "default_title": "Outlier — notes",
+    "default_title": "Organic Hub: notes & plan",
     "default_icon": {
       "16": "icons/16.png",
       "32": "icons/32.png",

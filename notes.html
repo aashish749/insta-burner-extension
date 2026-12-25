@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Notes</title>
+  <title>Organic Hub: notes & plan</title>
   <link rel="stylesheet" href="notes.css">
 </head>
 <body>
@@ -13,6 +13,9 @@
     </button>
     <h1><img src="icons/128.png" alt="">Notes</h1>
     <select id="where" title="Move to folder" aria-label="Folder"></select>
+    <button id="mic" class="icon" title="Speak (English or Nepali): writes it where the cursor is" aria-label="Voice to text">
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+    </button>
     <button id="add" class="icon" title="New note" aria-label="New note">+</button>
   </header>
 
@@ -38,12 +41,32 @@
   </main>
 
   <div id="menu" role="listbox" hidden></div>
+  <button id="todoAct" title="Send to Claude (now or at a time)" aria-label="Send to Claude" hidden>↗</button>
+  <div id="plan" role="dialog" aria-label="Send to Claude" hidden>
+    <div class="top"><b>Send to Claude</b><button id="planClose" aria-label="Close">×</button></div>
+    <p id="planTodo"></p>
+    <p id="planState" hidden></p>
+    <div class="brief">
+      <textarea id="planBrief" rows="5" placeholder="Details for Claude: what exactly, links, files, done when…" spellcheck="false"></textarea>
+      <button id="planMic" class="mic" title="Speak the details" aria-label="Speak the details"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    </div>
+    <div class="go">
+      <button id="planNow" class="main">Run now</button>
+      <span class="or">or at</span>
+      <input id="planAt" type="datetime-local" aria-label="Run at">
+      <button id="planSchedule">Schedule</button>
+    </div>
+    <div class="links"><button id="planOpen" hidden>Open the chat ↗</button><button id="planCancel" hidden>Cancel schedule</button></div>
+    <p class="hint">Sub-tasks under it go along. Claude ticks them off here as it works. ⌘↵ = Run now</p>
+  </div>
   <div id="zoom" hidden><img alt=""></div>
   <p id="toast" role="status" hidden></p>
   <input id="file" type="file" accept="image/*" hidden>
   <script src="panel.js"></script>
   <script src="db.js"></script>
+  <script src="plan-sync.js"></script>
   <script src="notes.js"></script>
   <script src="hub-ui.js"></script>
+  <script src="plan-ui.js"></script>
 </body>
 </html>
